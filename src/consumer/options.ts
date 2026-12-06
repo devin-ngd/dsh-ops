@@ -5,6 +5,7 @@ import { NATIVE_RESIDENT_RAW } from '../capabilities/profiles.js'
 import { NATIVE_FILE_TOOLS, type FileToolName } from '../capabilities/registry.js'
 import { migrateRawNames } from '../compat/alias.js'
 import { parsePtcConfig, type DisclosurePolicy, type PtcConfig } from '../ptc/config.js'
+import { OFFICIAL_REPLACEMENTS } from '../official-tool-catalog.js'
 
 export type IntegrationProfile = 'native' | 'ptc' | 'discovery' | 'shell'
 export interface IntegrationOptions {
@@ -22,6 +23,7 @@ export interface IntegrationOptions {
   alwaysLoaded?: string[]
   disclosurePolicy?: DisclosurePolicy
   replaceOfficial?: boolean
+  replaceOfficialTools?: string[]
   promptPolicy?: boolean
   extraGuidance?: string
   binaryPath?: string
@@ -44,6 +46,7 @@ export interface IntegrationConfig {
   presentation: 'native' | 'ptc'
   discovery: boolean
   replaceOfficial: boolean
+  replaceOfficialTools?: string[]
   core: ResolvedConfig
   native: DiscoveryConfig
   externalTools: string[]
@@ -52,7 +55,7 @@ export interface IntegrationConfig {
   ptc: PtcConfig
 }
 const keys = ['preset', 'enabled', 'profile', 'files', 'residentTools', 'residentNames', 'hidePwsh', 'shell', 'presentation', 'discovery', 'allowedTools', 'alwaysLoaded', 'disclosurePolicy',
-  'replaceOfficial', 'promptPolicy', 'extraGuidance', 'binaryPath', 'required', 'denyCredentialReads', 'bashPath', 'allowSystemShellFallback',
+  'replaceOfficial', 'replaceOfficialTools', 'promptPolicy', 'extraGuidance', 'binaryPath', 'required', 'denyCredentialReads', 'bashPath', 'allowSystemShellFallback',
   'externalTools', 'externalAlwaysLoaded', 'externalDisabled']
 const profiles: Record<IntegrationProfile, { files: boolean; shell: boolean; presentation: 'native' | 'ptc'; discovery: boolean }> = {
   native: { files: true, shell: false, presentation: 'native', discovery: true },
@@ -89,6 +92,11 @@ export function resolveIntegrationConfig(raw: unknown): IntegrationConfig {
   if (presentation === 'ptc' && !files) throw new ConfigError('PTC requires files: true; external PTC providers are not supported')
   if (presentation === 'ptc' && input.extraGuidance !== undefined) throw new ConfigError('extraGuidance currently applies to Native routing only')
   const replaceOfficial = boolean('replaceOfficial', false)
+  const replaced = input.replaceOfficialTools
+  if (replaced !== undefined && (!Array.isArray(replaced) || replaced.some(name => typeof name !== 'string' || !Object.hasOwn(OFFICIAL_REPLACEMENTS, name)))) {
+    throw new ConfigError('replaceOfficialTools must list supported official file tools')
+  }
+  const replaceOfficialTools = replaced === undefined ? undefined : [...new Set(replaced)]
   const hidePwsh = boolean('hidePwsh', false) && shell
   if (input.residentNames !== undefined && presentation === 'ptc') throw new ConfigError('residentNames applies to Native presentation; use alwaysLoaded for PTC APIs')
   // D4 (#988): the custom path accepts the same explicit tier key the builtin rows
@@ -111,6 +119,6 @@ export function resolveIntegrationConfig(raw: unknown): IntegrationConfig {
   const externalTools = externalNames('externalTools'), externalAlwaysLoaded = externalNames('externalAlwaysLoaded'), externalDisabled = externalNames('externalDisabled')
   if (externalAlwaysLoaded.some(name => !externalTools.includes(name) || externalDisabled.includes(name))) throw new ConfigError('externalAlwaysLoaded must be allowed and not disabled')
   if (presentation === 'ptc' && externalTools.length) throw new ConfigError('External Native providers cannot be exposed as typed PTC APIs')
-  return { preset: input.preset, enabled: boolean('enabled', true), files, residentTools, residentNames: residentNames as (FileToolName | 'result')[], hidePwsh, shell, presentation, discovery: enabled, replaceOfficial, core, native, ptc,
+  return { preset: input.preset, enabled: boolean('enabled', true), files, residentTools, residentNames: residentNames as (FileToolName | 'result')[], hidePwsh, shell, presentation, discovery: enabled, replaceOfficial, replaceOfficialTools, core, native, ptc,
     externalTools, externalAlwaysLoaded, externalDisabled }
 }

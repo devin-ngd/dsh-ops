@@ -200,6 +200,7 @@ falling back to the built-in surface; scoped diagnostics remain accessible.
 | `alwaysLoaded` | empty; must be allowed; separate from the Native residentNames profile |
 | `disclosurePolicy` | `on-demand`; explicit first-round disclosure tier for PTC-presentation rows: `full` publishes the whole `allowedTools` pool plus `result` in the first round with no loader — the same tier the builtin rows parse since D3. Native-presentation rows reject the key; illegal values are errors naming the key and the received value or type; nothing ever writes it for you |
 | `replaceOfficial` | false; replaces only ready, admitted file counterparts; conditional official tools may remain visible |
+| `replaceOfficialTools` | Optional list drawn from `read`, `grep`, and `glob`. With `replaceOfficial: true`, only the listed file tools are eligible for replacement. Omit the list to use the default mappings or set it to `[]` to retain all official file tools. If the list includes `read` and the Native preset publishes resident `read_files`, its replacement is `ops_read_files`. PowerShell visibility is controlled by `hidePwsh`. |
 | `promptPolicy` | true; guidance names only actually published tools |
 | `extraGuidance` | empty; Native-only guidance, rejected in PTC |
 | `externalTools` / `externalAlwaysLoaded` / `externalDisabled` | empty; explicit external allow/startup/deny lists, disabled wins |

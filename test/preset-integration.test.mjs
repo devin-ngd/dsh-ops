@@ -45,6 +45,41 @@ await test('simple and detailed configuration are explicit and reject inert or i
     { preset: 'x', profile: 'ptc', denyCredentialReads: false }]) assert.throws(() => resolveIntegrationConfig(raw))
   assert.equal(resolveIntegrationConfig({ preset: 'x', shell: false, bashPath: 'C:/bash.exe', hidePwsh: true }).hidePwsh, false)
 })
+await test('replaceOfficialTools accepts only official file tool names and keeps explicit empty lists', () => {
+  const config = { preset: 'acme-native', replaceOfficial: true }
+  assert.equal(resolveIntegrationConfig(config).replaceOfficialTools, undefined)
+  assert.deepEqual(resolveIntegrationConfig({ ...config, replaceOfficialTools: [] }).replaceOfficialTools, [])
+  assert.deepEqual(resolveIntegrationConfig({ ...config, replaceOfficialTools: ['read', 'grep', 'glob', 'read'] }).replaceOfficialTools, ['read', 'grep', 'glob'])
+  for (const replaceOfficialTools of ['read', null, [1], ['write'], ['pwsh'], ['ops_read_files'], ['constructor']]) {
+    assert.throws(() => resolveIntegrationConfig({ ...config, replaceOfficialTools }), /replaceOfficialTools must list supported official file tools/)
+  }
+})
+await test('explicit file replacements follow the allowlist and use the resident Native reader', () => withTempDir('preset-replace-official-tools', async cwd => {
+  const { ctx, mint, names } = await boot()
+  const scenarios = [
+    { preset: 'selected', replaceOfficialTools: ['read', 'grep'], reader: 'read_files', official: ['glob'] },
+    { preset: 'empty', replaceOfficialTools: [], reader: 'read_files', official: ['glob', 'grep', 'read'] },
+    { preset: 'default', reader: 'read_files', official: ['read'] },
+    { preset: 'inspect', replaceOfficialTools: ['read'], reader: 'inspect_local_file', official: ['glob', 'grep'] },
+  ]
+  try {
+    for (const { preset, replaceOfficialTools, reader, official } of scenarios) {
+      await ctx.plugin(integration({
+        preset, discovery: false, replaceOfficial: true, replaceOfficialTools, residentNames: [reader, 'glob', 'grep'],
+      }))
+      const agent = await mint(preset, cwd)
+      const alternatives = [reader, 'glob', 'grep'].map(publicToolName)
+      await waitFor(async () => {
+        const visible = await names(agent)
+        return alternatives.every(name => visible.includes(name))
+      })
+      const visible = await names(agent)
+      assert.deepEqual(visible.filter(name => ['read', 'grep', 'glob'].includes(name)), official, preset)
+      const otherReader = reader === 'read_files' ? 'inspect_local_file' : 'read_files'
+      assert.equal(visible.includes(publicToolName(otherReader)), false, preset)
+    }
+  } finally { await shutdown(ctx) }
+}))
 await test('unknown presets stay unchanged, opted-in files retain official tools and unload revokes callbacks', () => withTempDir('preset-integration', async cwd => {
   const { ctx, mint, names } = await boot()
   try {

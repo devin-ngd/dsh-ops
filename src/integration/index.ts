@@ -1,6 +1,7 @@
 /** Stable opt-in preset entry. Consumers share the same assembler as built-in presets. */
 import type { Agent, Context } from '../adapter/dsh/types.js'
 import { mountConsumer } from '../consumer/mount.js'
+import { publicToolName } from '../policy.js'
 import { replacementTargets } from '../consumer/replacements.js'
 import { resolveIntegrationConfig, type IntegrationOptions, type IntegrationConfig } from '../consumer/options.js'
 import { mountDiagnostics } from './diagnostics.js'
@@ -26,17 +27,26 @@ export async function mountIntegration(ctx: Context, config: IntegrationConfig):
   ctx.effect(() => () => { active = false }, 'dsh-ops: consumer lifetime')
   const gate = { allows: (agent: Parameters<typeof binding.allows>[0]) => active && binding.allows(agent), watch: binding.watch }
   mountDiagnostics(ctx, gate)
-  if (config.enabled) mountConsumer(ctx, {
-    id: config.preset, gate, core: config.core, files: config.files, shell: config.shell,
-    presentation: config.presentation, residentTools: config.residentTools, residentNames: config.residentNames,
-    discovery: config.discovery, native: config.native, ptc: config.ptc,
-    replaceOfficial: config.replaceOfficial || config.hidePwsh,
-    // Both host presentations are covered: a native consumer keeps the old path,
-    // and a PTC consumer resolves reachability through the publisher accessor.
-    replacementTargets: replacementTargets(config.replaceOfficial && config.files, config.hidePwsh && config.shell),
-    section: `preset-${config.preset}`,
-    external: { allowed: config.externalTools, alwaysLoaded: config.externalAlwaysLoaded, disabled: config.externalDisabled },
-  })
+  if (config.enabled) {
+    const targets = new Map(replacementTargets(config.replaceOfficial && config.files, config.hidePwsh && config.shell))
+    if (config.replaceOfficialTools !== undefined) {
+      for (const name of ['read', 'grep', 'glob']) {
+        if (!config.replaceOfficialTools.includes(name)) targets.delete(name)
+      }
+      if (targets.has('read') && config.presentation === 'native' && config.residentTools && config.residentNames.includes('read_files')) {
+        targets.set('read', publicToolName('read_files'))
+      }
+    }
+    mountConsumer(ctx, {
+      id: config.preset, gate, core: config.core, files: config.files, shell: config.shell,
+      presentation: config.presentation, residentTools: config.residentTools, residentNames: config.residentNames,
+      discovery: config.discovery, native: config.native, ptc: config.ptc,
+      replaceOfficial: config.replaceOfficial || config.hidePwsh,
+      replacementTargets: targets,
+      section: `preset-${config.preset}`,
+      external: { allowed: config.externalTools, alwaysLoaded: config.externalAlwaysLoaded, disabled: config.externalDisabled },
+    })
+  }
 }
 /**
  * One built-in mode publishes the same read-only diagnosis (#753): the status

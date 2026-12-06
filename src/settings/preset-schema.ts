@@ -12,6 +12,7 @@ export const PRESET_SETTINGS: Field = editable('dict', 'Explicit preset consumer
     residentNames: names('Exact Native resident capability names.'), discovery: bool('Publish progressive selection.'),
     allowedTools: names('Advanced built-in capabilities allowed for selection.'), alwaysLoaded: names('Allowed capabilities to load at startup.'),
     replaceOfficial: bool('Hide ready official file counterparts.'), hidePwsh: bool('Hide the host PowerShell while Bash is ready.'),
+    replaceOfficialTools: names('Official file tools to hide when their OPS alternatives are available.'),
     promptPolicy: bool('Publish routing guidance.'), extraGuidance: string('Additional Native routing guidance.'),
     binaryPath: string('Optional explicit worker executable.'), required: bool('Fail activation when required runtime is missing.'),
     denyCredentialReads: bool('Native credential read fence; PTC does not accept this override.'),

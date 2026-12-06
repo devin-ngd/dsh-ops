@@ -108,8 +108,10 @@ await test('an inherited LC_ALL cannot un-pin the message locale, and encoding s
   assert.equal(pinned.LC_CTYPE, 'zh_CN.UTF-8', "the variable's encoding intent must survive")
   // A host that stated its own ctype keeps it: only the language is pinned, never the codeset.
   assert.equal(Object.hasOwn(shellEnvOverrides({ LC_ALL: 'zh_CN.UTF-8', LC_CTYPE: 'en_US.UTF-8' }, {}), 'LC_CTYPE'), false)
-  // No ambient override to neutralize: the plain shape is unchanged, byte for byte.
-  assert.deepEqual(shellEnvOverrides({ LANG: 'zh_CN.UTF-8' }, {}), { ...ENV_OVERRIDES })
+  // The ambient language needs no locale override.
+  assert.deepEqual(shellEnvOverrides({ LANG: 'zh_CN.UTF-8' }, {}), {
+    ...ENV_OVERRIDES, GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'safe.bareRepository', GIT_CONFIG_VALUE_0: 'explicit',
+  })
   // A caller's own LC_ALL is neutralized the same way, so the seam cannot un-pin it either.
   assert.equal(shellEnvOverrides({}, { LC_ALL: 'zh_CN.UTF-8' }).LC_ALL, '')
   assert.equal(shellEnvOverrides({}, { LC_ALL: 'zh_CN.UTF-8' }).LC_CTYPE, 'zh_CN.UTF-8')
@@ -124,5 +126,109 @@ await test('an inherited LC_ALL cannot un-pin the message locale, and encoding s
   assert.match(probe.stdout, /LC_MESSAGES="?C"?/, `the effective message locale must be C: ${probe.stdout}`)
   assert.equal(probe.stdout.trim().split('\n').pop().trim(), '2', `UTF-8 input must still count per character: ${probe.stdout}`)
 })
+
+await test('Git config keeps the numeric index order and adds the bare repository policy', () => {
+  const ambient = {
+    GIT_CONFIG_COUNT: '0011',
+    GIT_CONFIG_KEY_10: 'core.eol', GIT_CONFIG_VALUE_10: 'lf',
+    GIT_CONFIG_KEY_2: 'core.quotePath', GIT_CONFIG_VALUE_2: 'false',
+    GIT_CONFIG_VALUE_1: 'missing key',
+    GIT_CONFIG_KEY_0: 'user.name',
+    GIT_CONFIG_KEY_11: 'core.editor', GIT_CONFIG_VALUE_11: 'out of range',
+    GIT_CONFIG_KEY_02: 'core.ignoreCase',
+  }
+  assert.deepEqual(shellEnvOverrides(ambient), {
+    ...ENV_OVERRIDES,
+    GIT_CONFIG_COUNT: '4',
+    GIT_CONFIG_KEY_0: 'user.name', GIT_CONFIG_VALUE_0: '',
+    GIT_CONFIG_KEY_1: 'core.quotePath', GIT_CONFIG_VALUE_1: 'false',
+    GIT_CONFIG_KEY_2: 'core.eol', GIT_CONFIG_VALUE_2: 'lf',
+    GIT_CONFIG_KEY_3: 'safe.bareRepository', GIT_CONFIG_VALUE_3: 'explicit',
+    GIT_CONFIG_KEY_10: undefined, GIT_CONFIG_VALUE_10: undefined,
+    GIT_CONFIG_KEY_11: undefined, GIT_CONFIG_VALUE_11: undefined,
+    GIT_CONFIG_KEY_02: undefined,
+  })
+})
+
+await test('explicit Git entries override or delete folded parent names before canonical writes', () => {
+  const ambient = {
+    git_config_count: '3',
+    Git_Config_Key_0: 'user.name', git_config_value_0: 'ambient',
+    GIT_CONFIG_KEY_1: 'core.eol', GIT_CONFIG_VALUE_1: 'lf',
+    GIT_CONFIG_KEY_2: 'core.quotePath', GIT_CONFIG_VALUE_2: 'true',
+  }
+  const env = shellEnvOverrides(ambient, {
+    GIT_CONFIG_COUNT: '2',
+    git_config_key_0: 'user.email', GIT_CONFIG_VALUE_0: 'caller@example.test',
+    git_config_key_1: undefined, LC_CTYPE: 'caller-ctype',
+  })
+  assert.deepEqual(env, {
+    ...ENV_OVERRIDES, LC_CTYPE: 'caller-ctype',
+    git_config_count: undefined, Git_Config_Key_0: undefined, git_config_key_0: undefined, git_config_value_0: undefined,
+    git_config_key_1: undefined, GIT_CONFIG_KEY_2: undefined, GIT_CONFIG_VALUE_2: undefined,
+    GIT_CONFIG_COUNT: '2',
+    GIT_CONFIG_KEY_0: 'user.email', GIT_CONFIG_VALUE_0: 'caller@example.test',
+    GIT_CONFIG_KEY_1: 'safe.bareRepository', GIT_CONFIG_VALUE_1: 'explicit',
+  })
+  const names = Object.keys(env)
+  assert.deepEqual(names.slice(-5), [
+    'GIT_CONFIG_COUNT', 'GIT_CONFIG_KEY_0', 'GIT_CONFIG_VALUE_0', 'GIT_CONFIG_KEY_1', 'GIT_CONFIG_VALUE_1',
+  ])
+  const deletedCount = shellEnvOverrides(ambient, { GiT_CoNfIg_CoUnT: undefined })
+  assert.equal(deletedCount.GIT_CONFIG_COUNT, '1')
+  assert.equal(deletedCount.GIT_CONFIG_KEY_0, 'safe.bareRepository')
+  const deletedValue = shellEnvOverrides(ambient, { GIT_CONFIG_COUNT: '1', GIT_CONFIG_VALUE_0: undefined })
+  assert.equal(deletedValue.GIT_CONFIG_KEY_0, 'user.name')
+  assert.equal(deletedValue.GIT_CONFIG_VALUE_0, '')
+})
+
+await test('absent and invalid Git counts discard old pairs even when stale entries exist', () => {
+  for (const count of [undefined, '', ' ', '-1', '+1', '0x1', '1.0', '1\n', '1e2', '9007199254740992']) {
+    const ambient = { GIT_CONFIG_KEY_0: 'core.eol', GIT_CONFIG_VALUE_0: 'lf', GIT_CONFIG_KEY_3: 'core.editor' }
+    if (count !== undefined) ambient.GIT_CONFIG_COUNT = count
+    assert.deepEqual(shellEnvOverrides(ambient), {
+      ...ENV_OVERRIDES, GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'safe.bareRepository', GIT_CONFIG_VALUE_0: 'explicit',
+      GIT_CONFIG_KEY_3: undefined,
+    }, JSON.stringify(count))
+  }
+  const sparse = shellEnvOverrides({ GIT_CONFIG_COUNT: '9007199254740991', GIT_CONFIG_KEY_707: 'core.eol' })
+  assert.equal(sparse.GIT_CONFIG_COUNT, '2')
+  assert.equal(sparse.GIT_CONFIG_KEY_0, 'core.eol')
+})
+
+await test('the last bare repository config decides whether another entry is necessary', () => {
+  const ambient = {
+    GIT_CONFIG_COUNT: '3',
+    GIT_CONFIG_KEY_0: 'SAFE.bareRepository', GIT_CONFIG_VALUE_0: 'explicit',
+    GIT_CONFIG_KEY_1: 'Safe.BareRepository', GIT_CONFIG_VALUE_1: 'all',
+    GIT_CONFIG_KEY_2: 'core.quotePath', GIT_CONFIG_VALUE_2: 'false',
+  }
+  const appended = shellEnvOverrides(ambient)
+  assert.deepEqual(appended, {
+    ...ENV_OVERRIDES, ...ambient, GIT_CONFIG_COUNT: '4',
+    GIT_CONFIG_KEY_3: 'safe.bareRepository', GIT_CONFIG_VALUE_3: 'explicit',
+  })
+  assert.deepEqual(shellEnvOverrides(ambient, appended), appended)
+  const reusable = { ...ambient, GIT_CONFIG_VALUE_1: 'explicit' }
+  assert.deepEqual(shellEnvOverrides(reusable), { ...ENV_OVERRIDES, ...reusable })
+})
+
+await test('real Git sees the command-scope bare repository policy and preserves another setting', () => withTempDir('shells-git-config', dir => {
+  const parent = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^GIT_/i.test(name)))
+  const env = {
+    ...parent, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: path.join(dir, 'no-global-config'),
+    ...shellEnvOverrides({
+      GIT_CONFIG_COUNT: '2',
+      GIT_CONFIG_KEY_0: 'safe.bareRepository', GIT_CONFIG_VALUE_0: 'all',
+      GIT_CONFIG_KEY_1: 'core.quotePath', GIT_CONFIG_VALUE_1: 'false',
+    }),
+  }
+  for (const [key, expected] of [['safe.bareRepository', 'command\texplicit'], ['core.quotePath', 'command\tfalse']]) {
+    const result = spawnSync('git', ['config', '--show-scope', '--get', key], { cwd: dir, env, encoding: 'utf8' })
+    assert.ifError(result.error)
+    assert.equal(result.status, 0, result.stderr)
+    assert.equal(result.stdout.trim(), expected)
+  }
+}))
 
 report('shells-patch')

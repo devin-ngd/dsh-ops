@@ -72,15 +72,20 @@ await test('the first stop cause wins when timeout and caller cancellation race'
       return { done: finished.promise, collected: { stdout: empty, stderr: empty } }
     },
   } })
-  const execution = definition.start({ command: 'true', timeoutMs: 1 }, { signal: caller.signal })
+  // This test needs an active subprocess before the real deadline expires.
+  const execution = definition.start({ command: 'true', timeoutMs: 250 }, { signal: caller.signal })
+  assert.equal(execution.started, true)
   const keepAlive = setTimeout(() => {}, 1000)
-  await timeout.promise
-  caller.abort(new Error('later cancellation'))
-  finished.resolve({ exitCode: null, signal: 'SIGTERM' })
-  const value = await execution.result()
-  clearTimeout(keepAlive)
-  assert.equal(value.timedOut, true)
-  assert.equal(value.cancelled, undefined)
+  try {
+    await timeout.promise
+    caller.abort(new Error('later cancellation'))
+    finished.resolve({ exitCode: null, signal: 'SIGTERM' })
+    const value = await execution.result()
+    assert.equal(value.timedOut, true)
+    assert.equal(value.cancelled, undefined)
+  } finally {
+    clearTimeout(keepAlive)
+  }
 })
 
 await test('an unavailable subprocess service settles without starting a command', async () => {

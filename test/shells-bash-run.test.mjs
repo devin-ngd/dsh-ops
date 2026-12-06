@@ -145,12 +145,28 @@ await test('ops_bash forwards the terminal overrides and no credential-shaped na
     const bash = makeExecutable(path.join(dir, 'bash'))
     const { service, specs, settle } = fakeSubprocess()
     const definition = bashToolDefinition({ file: bash, source: 'config', subprocess: service })
-    const running = definition.execute({ command: 'true' }, { signal: new AbortController().signal })
-    settle()
-    await running
+    const sentinels = ['OPS_TEST_KEY', 'OPS_TEST_TOKEN', 'OPS_TEST_SECRET', 'OPS_TEST_PASSWORD', 'DSH_OPS_TEST_ENV', 'OPS_TEST_AMBIENT']
+    const previous = sentinels.map(name => process.env[name])
+    try {
+      for (const name of sentinels) process.env[name] = 'ambient-sentinel'
+      const running = definition.execute({ command: 'true' }, { signal: new AbortController().signal })
+      settle()
+      await running
+    } finally {
+      for (const [index, name] of sentinels.entries()) {
+        const value = previous[index]
+        if (value === undefined) delete process.env[name]
+        else process.env[name] = value
+      }
+    }
 
     const env = specs[0].env
     assert.deepEqual(env, shellEnvOverrides(process.env))
+    for (const name of sentinels) assert.equal(Object.hasOwn(env, name), false, name)
+    const indexes = Array.from({ length: Number(env.GIT_CONFIG_COUNT) }, (_, index) => index)
+    const last = indexes.findLast(index => env[`GIT_CONFIG_KEY_${index}`]?.toLowerCase() === 'safe.barerepository')
+    assert.notEqual(last, undefined)
+    assert.equal(env[`GIT_CONFIG_VALUE_${last}`], 'explicit')
     assert.equal(env.NO_COLOR, '1')
     assert.equal(env.TERM, 'dumb')
     assert.equal(env.PAGER, 'cat')
@@ -159,7 +175,9 @@ await test('ops_bash forwards the terminal overrides and no credential-shaped na
     // match a localized libc; `LC_ALL=C` would break UTF-8 I/O instead.
     assert.equal(env.LC_MESSAGES, 'C')
     for (const name of Object.keys(env)) {
-      assert.equal(/KEY|PASSWORD|SECRET|TOKEN/i.test(name), false, `${name} looks like a credential`)
+      if (!/^GIT_CONFIG_KEY_[0-9]+$/i.test(name)) {
+        assert.equal(/KEY|PASSWORD|SECRET|TOKEN/i.test(name), false, `${name} looks like a credential`)
+      }
       assert.equal(name.toUpperCase().startsWith('DSH_'), false, `${name} is a harness fact`)
     }
   })

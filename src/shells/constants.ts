@@ -8,10 +8,9 @@
  * `test/shells-bash-tool.test.mjs` pins them against each other. The two
  * timeouts and the two output caps are handed to `ctx.subprocess` verbatim.
  *
- * The child environment is exactly the overrides below and nothing else:
- * credential-shaped names and `DSH_*` facts are never forwarded by this module
- * (`packages/subprocess/README.md:80`), and `process.env` is read, never
- * written.
+ * Only the locale and Git config entries below are read from the parent.
+ * The host handles the rest of the ambient environment, and this module
+ * never writes to `process.env`.
  *
  * @module dsh-ops/shells/constants
  */
@@ -114,5 +113,40 @@ export function shellEnvOverrides(ambient: NodeJS.ProcessEnv = process.env, expl
     env.LC_ALL = ''
     if (!(explicit.LC_CTYPE ?? ambient.LC_CTYPE)) env.LC_CTYPE = all
   }
-  return env
+
+  const gitConfig = new Map<string, string | undefined>()
+  for (const source of [ambient, explicit]) {
+    for (const [name, value] of Object.entries(source)) {
+      if (!/^GIT_CONFIG_(?:COUNT|KEY_[0-9]+|VALUE_[0-9]+)$/i.test(name)) continue
+      gitConfig.set(name.toUpperCase(), value)
+      env[name] = undefined
+    }
+  }
+
+  const rawCount = gitConfig.get('GIT_CONFIG_COUNT')
+  const count = rawCount !== undefined && /^[0-9]+$/.test(rawCount) ? Number(rawCount) : 0
+  const keys = new Map<number, string>()
+  const keyPrefix = 'GIT_CONFIG_KEY_'
+  if (Number.isSafeInteger(count)) {
+    for (const [name, key] of gitConfig) {
+      if (!name.startsWith(keyPrefix) || !key) continue
+      const suffix = name.slice(keyPrefix.length)
+      const index = Number(suffix)
+      if (index < count && String(index) === suffix) keys.set(index, key)
+    }
+  }
+  const entries = [...keys].sort(([a], [b]) => a - b).map(([index, key]) =>
+    [key, gitConfig.get(`GIT_CONFIG_VALUE_${index}`) ?? ''])
+  const bareRepository = entries.findLast(([key]) => key.toLowerCase() === 'safe.barerepository')
+  if (bareRepository?.[1] !== 'explicit') entries.push(['safe.bareRepository', 'explicit'])
+
+  // Resend complete pairs because the host's ambient scrub drops *_KEY_* names.
+  // Write the canonical keys after tombstones so the Windows merge keeps them.
+  const gitEnv: NodeJS.ProcessEnv = { GIT_CONFIG_COUNT: String(entries.length) }
+  for (const [index, [key, value]] of entries.entries()) {
+    gitEnv[`GIT_CONFIG_KEY_${index}`] = key
+    gitEnv[`GIT_CONFIG_VALUE_${index}`] = value
+  }
+  for (const name of Object.keys(gitEnv)) delete env[name]
+  return { ...env, ...gitEnv }
 }

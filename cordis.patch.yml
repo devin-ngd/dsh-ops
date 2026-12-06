@@ -15,6 +15,7 @@
         # action on the row's detail page, never an automatic write.
         global:
           bash: true
+          bashCommandGuard: true
           hidePwsh: true
           hideOfficialTools: true
           dynamicTools: true

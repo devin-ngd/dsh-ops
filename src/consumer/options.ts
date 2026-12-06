@@ -30,6 +30,7 @@ export interface IntegrationOptions {
   required?: boolean
   denyCredentialReads?: boolean
   bashPath?: string
+  bashCommandGuard?: boolean
   allowSystemShellFallback?: boolean
   externalTools?: string[]
   externalAlwaysLoaded?: string[]
@@ -56,7 +57,7 @@ export interface IntegrationConfig {
 }
 const keys = ['preset', 'enabled', 'profile', 'files', 'residentTools', 'residentNames', 'hidePwsh', 'shell', 'presentation', 'discovery', 'allowedTools', 'alwaysLoaded', 'disclosurePolicy',
   'replaceOfficial', 'replaceOfficialTools', 'promptPolicy', 'extraGuidance', 'binaryPath', 'required', 'denyCredentialReads', 'bashPath', 'allowSystemShellFallback',
-  'externalTools', 'externalAlwaysLoaded', 'externalDisabled']
+  'externalTools', 'externalAlwaysLoaded', 'externalDisabled', 'bashCommandGuard']
 const profiles: Record<IntegrationProfile, { files: boolean; shell: boolean; presentation: 'native' | 'ptc'; discovery: boolean }> = {
   native: { files: true, shell: false, presentation: 'native', discovery: true },
   ptc: { files: true, shell: false, presentation: 'ptc', discovery: true },
@@ -85,7 +86,7 @@ export function resolveIntegrationConfig(raw: unknown): IntegrationConfig {
   const presentation = input.presentation ?? defaults.presentation
   if (presentation !== 'native' && presentation !== 'ptc') throw new ConfigError('presentation must be native or ptc')
   const enabled = boolean('discovery', defaults.discovery)
-  const coreKeys = ['promptPolicy', 'extraGuidance', 'binaryPath', 'required', 'denyCredentialReads', 'bashPath', 'allowSystemShellFallback']
+  const coreKeys = ['promptPolicy', 'extraGuidance', 'binaryPath', 'required', 'denyCredentialReads', 'bashPath', 'allowSystemShellFallback', 'bashCommandGuard']
   const core = resolveConfig(Object.fromEntries(Object.entries(input).filter(([key]) => coreKeys.includes(key))))
   if (presentation === 'ptc' && input.denyCredentialReads !== undefined) throw new ConfigError('denyCredentialReads is a Native file option; PTC always enforces its credential boundary')
   // Executor selections are retained while Shell is off; they apply only when re-enabled.

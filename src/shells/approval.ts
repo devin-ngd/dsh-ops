@@ -4,6 +4,7 @@ import type { ShellContext, ShellCall, ShellPolicy } from './types.js'
 import { BashArgumentError } from './argument-error.js'
 import { BASH_TOOL_NAME } from './constants.js'
 import { sameAuthority } from '../authority-paths.js'
+import { formatGuardApprovalReason, type GuardDecision } from './command-guard.js'
 
 const modes: ShellPolicy['mode'][] = ['read-only', 'workspace-write', 'danger-full-access']
 type EscalationArgs = Record<string, unknown> & { sandbox_permissions?: 'workspace-write' | 'danger-full-access'; justification?: string }
@@ -24,18 +25,50 @@ export function validateBashEscalation(args: Record<string, unknown>, standing: 
   }
 }
 
-export async function approveBashPolicy(ctx: ShellContext, args: Record<string, unknown>, exec: ShellCall, standing: ShellPolicy): Promise<ShellPolicy> {
-  validateBashEscalation(args, standing)
-  if (args.sandbox_permissions === undefined || args.sandbox_permissions === standing.mode) return standing
-  const approval = ctx.get('approval')
-  if (!exec?.agent || !approval?.request) throw new Error('APPROVAL_UNAVAILABLE: no command executed; approval is unavailable. Do not bypass the session policy.')
-  const outcome = await approval.request({ agent: exec.agent, callId: exec.callId, toolName: BASH_TOOL_NAME,
-    reason: args.justification!, signal: exec.signal })
-  if (outcome !== 'allowed-once') throw new Error(`APPROVAL_${String(outcome).toUpperCase().replaceAll('-', '_')}: no command executed; the requested wider mode was not granted. Do not retry or bypass this decision.`)
-  exec.signal?.throwIfAborted()
-  const current = ctx.get('sandboxPolicy')?.resolve({ session: exec.agent.session })
+export function assertBashAuthority(ctx: ShellContext, exec: ShellCall, standing: ShellPolicy): void {
+  const current = exec.agent && ctx.get('sandboxPolicy')?.resolve({ session: exec.agent.session })
   if (!current || !sameAuthority(current, standing)) {
     throw new Error('AUTHORITY_CHANGED: session policy changed while approval was pending; no command executed.')
   }
+}
+
+async function requestOnce(ctx: ShellContext, args: EscalationArgs, exec: ShellCall,
+  prefix: 'APPROVAL' | 'COMMAND_GUARD', detail: ReturnType<typeof formatGuardApprovalReason>): Promise<void> {
+  const { signal, agent, callId } = exec
+  signal?.throwIfAborted()
+  let outcome: string = 'unavailable'
+  let onAbort!: () => void
+  const cancellation = new Promise<string>(resolve => { onAbort = () => resolve('cancelled') })
+  signal?.addEventListener('abort', onAbort, { once: true })
+  try {
+    const approval = ctx.get('approval')
+    if (agent && approval?.request) {
+      // These are the validated tool arguments, before cwd resolution and timeout clamping.
+      const argumentsJson = JSON.stringify(args)
+      outcome = await Promise.race([approval.request({ agent, callId, toolName: BASH_TOOL_NAME,
+        ...detail, argumentsJson, signal }), cancellation])
+    }
+  } catch {
+    signal?.throwIfAborted()
+    throw new Error(`${prefix}_ERROR: approval request failed; no command executed.`)
+  } finally {
+    signal?.removeEventListener('abort', onAbort)
+  }
+  signal?.throwIfAborted()
+  if (outcome === 'allowed-once') return
+  const result = outcome === 'rejected' || outcome === 'cancelled' ? outcome : 'unavailable'
+  throw new Error(`${prefix}_${result.toUpperCase()}: approval was ${result}; no command executed.`)
+}
+
+export async function approveBashPolicy(ctx: ShellContext, args: EscalationArgs, exec: ShellCall, standing: ShellPolicy): Promise<ShellPolicy> {
+  validateBashEscalation(args, standing)
+  if (args.sandbox_permissions === undefined || args.sandbox_permissions === standing.mode) return standing
+  const reason = args.justification!
+  await requestOnce(ctx, args, exec, 'APPROVAL', { reason, displayReason: { en: reason, zh: reason } })
+  assertBashAuthority(ctx, exec, standing)
   return { ...standing, mode: args.sandbox_permissions }
+}
+
+export async function approveBashGuard(ctx: ShellContext, args: EscalationArgs, exec: ShellCall, decision: GuardDecision): Promise<void> {
+  await requestOnce(ctx, args, exec, 'COMMAND_GUARD', formatGuardApprovalReason(decision))
 }

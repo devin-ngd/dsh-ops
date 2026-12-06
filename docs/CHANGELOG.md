@@ -7,6 +7,10 @@ this package adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+- Ask for one-time confirmation before Bash writes to sensitive locations from a restricted
+  session or performs a recognized destructive remote or publish operation in any mode.
+- 受限会话经 Bash 写入敏感路径，或任意模式执行已识别的危险远端操作或发布时，每次调用单独确认。
+
 ## [0.5.7] — 2026-11-27 — Patch release
 
 - Preserve sealed panel reports when a merge overlaps session close. Concurrent folds share

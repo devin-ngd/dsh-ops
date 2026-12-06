@@ -2,6 +2,14 @@
 import type { OpsErrorPayload } from '../kernel/outcome.js'
 import type { ShellResult } from './types.js'
 
+const guardNextAction: Readonly<Record<string, string>> = {
+  COMMAND_GUARD_REJECTED: 'Stop this operation. A fresh user authorization requires a new confirmation.',
+  COMMAND_GUARD_CANCELLED: 'The confirmation was cancelled. Submit a new call only if the action is still requested.',
+  COMMAND_GUARD_UNAVAILABLE: 'Restore an available approval channel before submitting a new call for confirmation.',
+  COMMAND_GUARD_ERROR: 'Resolve the approval service failure before submitting a new call for confirmation.',
+  COMMAND_GUARD_INPUT_CHANGED: 'Review the current script, then submit a new call for inspection and confirmation.',
+}
+
 export function bashFailure(value: ShellResult, effectState: 'none' | 'unknown'): OpsErrorPayload {
   // A normally exited command has a known terminal status, not an unknown execution outcome.
   // Its side effects are still opaque: a command can write successfully before returning nonzero.
@@ -21,5 +29,5 @@ export function bashFailure(value: ShellResult, effectState: 'none' | 'unknown')
       : exited ? 'Inspect the exit code and output, then correct the command or its inputs before retrying. Prior side effects may remain.'
       : effectState === 'unknown' ? 'Do not repeat the command. Inspect its effects with a read-only operation first.'
       : argument ? 'Correct the named argument before submitting another call.'
-        : 'No command effects were applied. Resolve the reported authority or runtime condition before another call; do not bypass a rejection.' }
+        : guardNextAction[code] ?? 'No command effects were applied. Resolve the reported authority or runtime condition before another call; do not bypass a rejection.' }
 }

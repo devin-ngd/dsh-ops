@@ -1,8 +1,9 @@
 /** Global gates operate on validated consumer plans; saved intent never becomes invalid. */
 import type { IntegrationConfig } from './options.js'
-export interface ConsumerSwitches { bash: boolean; hidePwsh: boolean; hideOfficialTools: boolean; dynamicTools: boolean }
+export interface ConsumerSwitches { bash: boolean; bashCommandGuard?: boolean; hidePwsh: boolean; hideOfficialTools: boolean; dynamicTools: boolean }
 export function gateConsumer(config: IntegrationConfig, switches: ConsumerSwitches, pwsh7Link: boolean): IntegrationConfig {
   return { ...config,
+    core: { ...config.core, bashCommandGuard: config.core.bashCommandGuard && switches.bashCommandGuard !== false },
     shell: config.shell && switches.bash,
     hidePwsh: config.hidePwsh && config.shell && switches.bash && switches.hidePwsh && !pwsh7Link,
     replaceOfficial: config.replaceOfficial && switches.hideOfficialTools,

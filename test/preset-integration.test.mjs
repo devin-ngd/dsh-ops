@@ -6,6 +6,8 @@ import { createScope, scopeOf } from '@deepseek-ai/dsh-scope'
 import Subprocess from '@deepseek-ai/dsh-subprocess-local'
 import Sandbox from '@deepseek-ai/dsh-sandbox-local'
 import { integration, resolveIntegrationConfig, diagnose } from 'dsh-ops/integration'
+import { gateConsumer } from '../lib/consumer/gates.js'
+import { resolveMergedConfig } from '../lib/settings/merged.js'
 import { PTC_LOADABLE_TOOLS } from '../lib/ptc/config.js'
 import { publicToolName } from '../lib/policy.js'
 import NodePtc from '@deepseek-ai/dsh-ptc-runtime-node'
@@ -13,6 +15,34 @@ import * as Standard from '../lib/components/mode-standard/index.js'
 import * as DiscoveryModule from '../lib/components/discovery/index.js'
 import { bootHost, shutdown, scopedToolNames } from './lib/host.mjs'
 import { assert, test, report, waitFor, withTempDir } from './lib/harness.mjs'
+
+await test('integration guards Bash by default and retains explicit choices through bundle gates', () => {
+  const switches = { bash: true, hidePwsh: true, hideOfficialTools: true, dynamicTools: true }
+  for (const preset of ['lumina', 'devin', 'brain', 'assistant']) {
+    const options = { preset, shell: true, replaceOfficialTools: ['read', 'glob', 'grep'] }
+    const parsed = resolveIntegrationConfig(options)
+    assert.equal(parsed.core.bashCommandGuard, true)
+    assert.deepEqual(parsed.replaceOfficialTools, options.replaceOfficialTools)
+    assert.equal(gateConsumer(parsed, { ...switches, bashCommandGuard: false }, false).core.bashCommandGuard, false)
+    assert.equal(parsed.core.bashCommandGuard, true)
+    assert.equal(resolveIntegrationConfig({ ...options, bashCommandGuard: false }).core.bashCommandGuard, false)
+    for (const bashCommandGuard of [null, 1, 'true']) {
+      assert.throws(() => integration({ ...options, bashCommandGuard }), /bashCommandGuard must be a boolean/)
+    }
+  }
+})
+
+await test('resolved mode wrappers still require a Boolean Bash guard switch', () => {
+  const config = resolveMergedConfig({}).standard.config
+  for (const bashCommandGuard of [null, 'false', 0]) {
+    assert.throws(() => resolveMergedConfig({ standard: { enabled: true, config: { ...config, bashCommandGuard } } }),
+      /bashCommandGuard must be boolean/)
+  }
+  const enabled = resolveMergedConfig({ standard: { enabled: true, config: { ...config, bashCommandGuard: false } } })
+  assert.equal(enabled.standard.config.bashCommandGuard, false)
+  const { bashCommandGuard, ...legacy } = config
+  assert.equal(resolveMergedConfig({ standard: { enabled: false, config: legacy } }).standard.config.bashCommandGuard, true)
+})
 import { legacyComponent } from './lib/legacy-component.mjs'
 const Discovery = legacyComponent(DiscoveryModule)
 const tool = name => ({ name, description: name, parameters: { type: 'object', properties: {} }, output: { schema: { type: 'object' }, render: () => [] }, execute: async () => ({}) })

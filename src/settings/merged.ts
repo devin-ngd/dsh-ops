@@ -37,6 +37,7 @@ export type Feature = typeof FEATURES[number]
 /** Bundle-wide switches; resident publication is deliberately mode-local. */
 export interface GlobalSwitches {
   readonly bash: boolean
+  readonly bashCommandGuard: boolean
   readonly hidePwsh: boolean
   readonly hideOfficialTools: boolean
   readonly dynamicTools: boolean
@@ -124,7 +125,7 @@ export function resolveMergedConfig(raw?: unknown): MergedConfig {
     // `forceDefaultOpsPtc` is a removed switch, not a typo: a profile saved while it
     // existed keeps loading instead of failing on an unknown key.
     if (key === 'forceDefaultOpsPtc') continue
-    if (!['bash', 'hidePwsh', 'hideOfficialTools', 'dynamicTools'].includes(key)) throw new ConfigError(`unknown global key ${JSON.stringify(key)}`)
+    if (!['bash', 'bashCommandGuard', 'hidePwsh', 'hideOfficialTools', 'dynamicTools'].includes(key)) throw new ConfigError(`unknown global key ${JSON.stringify(key)}`)
   }
   const normalized = Object.hasOwn(input, 'presets') && Object.values(object('presets', input.presets)).every(value =>
     value && typeof value === 'object' && Object.keys(value).length === 1 && Object.hasOwn(value, 'options'))
@@ -137,6 +138,7 @@ export function resolveMergedConfig(raw?: unknown): MergedConfig {
     presets: customPresets(normalized),
     global: {
       bash: flag(globalRaw, 'bash', true),
+      bashCommandGuard: flag(globalRaw, 'bashCommandGuard', true),
       hidePwsh: flag(globalRaw, 'hidePwsh', true),
       hideOfficialTools: flag(globalRaw, 'hideOfficialTools', true),
       dynamicTools: flag(globalRaw, 'dynamicTools', true),
@@ -158,9 +160,10 @@ export function resolveMergedConfig(raw?: unknown): MergedConfig {
 
 function modeState(name: ModeKey, value: unknown): FeatureState<ModeConfig> {
   const { enabled, rest, resolved } = split(name, value)
-  return resolved === undefined
-    ? { enabled, config: resolveModeConfig(rest, name), raw: rest }
-    : { enabled, config: { ...resolved as ModeConfig, ...(name === 'minimal' ? { residentTools: false } : {}) }, raw: resolved as Record<string, unknown> }
+  if (resolved === undefined) return { enabled, config: resolveModeConfig(rest, name), raw: rest }
+  const raw = object(`${name}.config`, resolved)
+  const bashCommandGuard = flag(raw, 'bashCommandGuard', true)
+  return { enabled, config: { ...resolved as ModeConfig, bashCommandGuard, ...(name === 'minimal' ? { residentTools: false } : {}) }, raw }
 }
 
 function discoveryState(value: unknown): FeatureState<DiscoveryConfig> {
@@ -228,6 +231,7 @@ export function effectiveMode(state: FeatureState<ModeConfig>, global: GlobalSwi
     ...raw,
     residentTools: state.config.residentTools,
     bash: flag(raw, 'bash', true) && global.bash,
+    bashCommandGuard: state.config.bashCommandGuard && global.bashCommandGuard,
     // The companion plugin replaces pwsh 5.1 only while the host shell stays visible.
     hidePwsh: flag(raw, 'hidePwsh', state.config.hidePwsh) && global.hidePwsh && !pwsh7Link,
     hideOfficialTools: flag(raw, 'hideOfficialTools', true) && global.hideOfficialTools,

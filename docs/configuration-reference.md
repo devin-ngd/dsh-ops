@@ -10,7 +10,7 @@ Plugin authors can also mount the [public integration API](integration-api.md) i
 
 | Section | Defaults and behavior |
 | --- | --- |
-| `global` | `bash`, `hidePwsh`, `hideOfficialTools`, `dynamicTools` all true; each gates the corresponding row-managed consumer choice |
+| `global` | `bash`, `bashCommandGuard`, `hidePwsh`, `hideOfficialTools`, `dynamicTools` all true; each gates the corresponding row-managed consumer choice |
 | `minimal` | Enabled; no resident file surface; optional Bash and dynamic selection |
 | `standard`, `cordis` | Enabled; resident Native inspect/glob/grep profile, optional Bash, replacement and discovery |
 | `ptc` | Enabled; typed resident APIs and progressive SDK loading under actual host PTC presentation |
@@ -30,6 +30,15 @@ switches without erasing saved values. Standard/PTC/OPS PTC/Cordis have `residen
 independent of dynamic loading. Minimal retains its intentionally non-resident default; an explicit
 consumer for `minimal` can select a different profile. Bash has an independent publication switch.
 File replacement and Windows host-PowerShell hiding are independent.
+
+`global.bashCommandGuard` is a YAML boolean, defaulting to `true` for existing profiles.
+Standalone `integration({ bashCommandGuard })` also defaults to `true`.
+The guard asks once per call for known sensitive-path writes originating in a restricted
+session and for known destructive remote or publish actions in every mode. Widening approval,
+when required, precedes this confirmation. Rejection or unavailable approval prevents execution.
+Uncertain static analysis is logged without command text. Script paths are inspected up to
+256 KiB and rechecked by path and digest before execution. Bash opens the path separately, so a
+change after the last check remains possible. The host sandbox still enforces its own policy.
 
 Bundle switches apply an AND gate and preserve each consumer's saved intent. Companion linkage
 forces every row-managed `hidePwsh` off, keeping the host shell available to `dsh-win-pwsh7`.

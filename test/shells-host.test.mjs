@@ -1,17 +1,21 @@
 import { assertSupportedJsonSchema, validateJsonSchemaValue } from '@deepseek-ai/dsh-tools'
+import fs from 'node:fs'
+import path from 'node:path'
 import { bashToolDefinition } from '../lib/shells.js'
 import { hostBashDefinition } from '../lib/shells/host-tool.js'
 import { startSessionBash } from '../lib/shells/session-execution.js'
 import { startBashJob, waitOnBashJob } from '../lib/shells/jobs.js'
 import { sessionWorkdir } from '../lib/session-shells.js'
 import { hostForeground } from '../lib/shells/host-contract.js'
-import { assert, report, test, TEST_HOME } from './lib/harness.mjs'
+import { assert, report, test, TEST_HOME, withTempDir } from './lib/harness.mjs'
 import { BASH_PARSE_CONTRACT } from '../lib/shells/prompt.js'
 
-function fixture({ mode = 'danger-full-access', jobs, approval, settle = true, exitCode = 0, file = process.execPath } = {}) {
-  const calls = [], pending = Promise.withResolvers()
+function fixture({ mode = 'danger-full-access', jobs, approval, settle = true, exitCode = 0, file = process.execPath,
+  bashCommandGuard, beforeExecution } = {}) {
+  const calls = [], starts = [], confine = [], logs = [], pending = Promise.withResolvers()
   const agent = { id: 'shell-host', session: { id: 'shell-host', header: { cwd: TEST_HOME } } }
   const services = { jobs, approval, sandboxPolicy: { resolve: () => ({ mode, workspaceRoot: TEST_HOME }) },
+    sandbox: { confine(argv) { confine.push(argv); return { argv, enforcement: 'full' } } },
     shellEnv: { collect: () => ({ DSH_TEST_FACT: 'current' }) },
     subprocess: { spawn(spec) {
       calls.push(spec)
@@ -27,13 +31,16 @@ function fixture({ mode = 'danger-full-access', jobs, approval, settle = true, e
   const ctx = { get: name => {
     if (name === 'jobs') throw new Error('the bash definition must not re-read the jobs service')
     return services[name]
-  }, logger: { warn() {} } }
+  }, logger: { warn() {}, info(message) { logs.push(JSON.parse(message)) } } }
   const bash = { file, source: 'config' }
   const base = bashToolDefinition({ ...bash, subprocess: services.subprocess })
-  const definition = hostBashDefinition(ctx, base, (args, exec, standing, policy, env, options) =>
-    startSessionBash({ ctx, bash, active: () => true }, args, exec, standing, policy, env, options), sessionWorkdir, jobs)
+  const definition = hostBashDefinition(ctx, base, (args, exec, standing, policy, env, options) => {
+    starts.push(args)
+    beforeExecution?.()
+    return startSessionBash({ ctx, bash, active: () => true }, args, exec, standing, policy, env, options)
+  }, sessionWorkdir, jobs, { bashCommandGuard })
   const exec = { agent, callId: 'shell-call', signal: new AbortController().signal }
-  return { definition, exec, services, calls, pending, setMode: next => { mode = next } }
+  return { definition, exec, services, calls, starts, confine, logs, pending, setMode: next => { mode = next } }
 }
 
 function jobRegistry({ promote = false, refuse = false } = {}) {
@@ -404,5 +411,157 @@ await test('background jobs omit toolCall when either call identity is missing',
     jobs.remove(value.jobId, 'shell-host')
   }
 })
+
+const risky = { command: 'git push -f origin HEAD', description: 'Update the remote reference' }
+function checkGuardFailure(f, value, code) {
+  assert.deepEqual(validateJsonSchemaValue(f.definition.output.schema, value, 'value'), [])
+  assert.deepEqual([value.kind, value.status, value.exitCode, value.signal], ['foreground', 'failed', null, null])
+  assert.deepEqual([value.failure.code, value.failure.effectState, value.failure.retry], [code, 'none', 'never'])
+  assert.ok(value.failure.message && value.failure.nextAction)
+  assert.equal(f.starts.length, 0, 'workspace preparation is unreachable before execution is created')
+  assert.equal(f.confine.length, 0)
+  assert.equal(f.calls.length, 0)
+}
+
+await test('guard denial, cancellation, unavailability and exceptions leave no jobs or execution', async () => {
+  for (const [request, code] of [
+    [() => 'rejected', 'COMMAND_GUARD_REJECTED'], [() => 'cancelled', 'COMMAND_GUARD_CANCELLED'],
+    [() => 'unavailable', 'COMMAND_GUARD_UNAVAILABLE'], [undefined, 'COMMAND_GUARD_UNAVAILABLE'],
+    [() => 'remembered', 'COMMAND_GUARD_UNAVAILABLE'],
+    [() => { throw new Error('provider failed') }, 'COMMAND_GUARD_ERROR'],
+    [async () => { throw new Error('async provider failed') }, 'COMMAND_GUARD_ERROR'],
+  ]) {
+    let jobs = 0
+    const f = fixture({ mode: 'workspace-write', approval: request && { request }, jobs: { start() { jobs++; throw new Error('unexpected job') } } })
+    const value = await f.definition.execute({ ...risky, run_in_background: true }, f.exec)
+    checkGuardFailure(f, value, code)
+    assert.equal(jobs, 0)
+  }
+})
+
+await test('host abort wins an unanswered confirmation and late grants are discarded', async () => {
+  const answer = Promise.withResolvers(), asked = Promise.withResolvers()
+  const control = new AbortController()
+  let jobs = 0
+  const f = fixture({ approval: { request() { asked.resolve(); return answer.promise } }, jobs: { start() { jobs++ } } })
+  const pending = f.definition.execute({ ...risky, run_in_background: true }, { ...f.exec, signal: control.signal })
+  await asked.promise
+  control.abort(new Error('cancel guard approval'))
+  checkGuardFailure(f, await pending, 'CANCELLED')
+  answer.resolve('allowed-once')
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(jobs, 0)
+  assert.equal(f.calls.length, 0)
+})
+
+await test('authority changes during a guard ask reject even with an allowed-once decision', async () => {
+  const f = fixture({ mode: 'read-only', jobs: { start() { assert.fail('job admission after authority changed') } } })
+  f.services.approval = { async request() { f.setMode('workspace-write'); return 'allowed-once' } }
+  checkGuardFailure(f, await f.definition.execute({ ...risky, run_in_background: true }, f.exec), 'AUTHORITY_CHANGED')
+})
+
+await test('each call requests widening then one combined risk confirmation with complete arguments', async () => {
+  const asks = []
+  const args = { command: 'echo x > .env; npm pub', description: 'Publish after configuration change',
+    sandbox_permissions: 'danger-full-access', justification: '需要临时扩大权限' }
+  const f = fixture({ mode: 'read-only', approval: { async request(req) { asks.push(req); return 'allowed-once' } } })
+  for (let index = 0; index < 2; index++) {
+    assert.equal((await f.definition.execute(args, f.exec)).status, 'completed')
+    assert.equal(asks.length, 2 * (index + 1))
+    const [widen, guard] = asks.slice(-2)
+    assert.equal(widen.reason, args.justification)
+    assert.equal(widen.displayReason.zh, args.justification)
+    assert.match(guard.displayReason.zh, /敏感路径.*发布/)
+    for (const req of [widen, guard]) {
+      assert.equal(req.callId, f.exec.callId)
+      assert.deepEqual(JSON.parse(req.argumentsJson), args)
+    }
+  }
+  assert.equal(f.calls.length, 2)
+  assert.equal(f.services.sandboxPolicy.resolve().mode, 'read-only')
+})
+
+await test('second denial defeats an approved widening before any admission', async () => {
+  let asks = 0
+  const f = fixture({ mode: 'read-only', approval: { async request() { return ++asks === 1 ? 'allowed-once' : 'rejected' } },
+    jobs: { start() { assert.fail('job admission after second denial') } } })
+  const args = { command: 'printf x > .env', description: 'Modify the dotenv file', run_in_background: true,
+    sandbox_permissions: 'danger-full-access', justification: 'Need one wider operation' }
+  checkGuardFailure(f, await f.definition.execute(args, f.exec), 'COMMAND_GUARD_REJECTED')
+  assert.equal(asks, 2)
+})
+
+await test('approved background and promoted calls reuse one confirmation for their job', async () => {
+  for (const background of [true, false]) {
+    let asks = 0
+    const jobs = jobRegistry({ promote: !background })
+    const f = fixture({ jobs, settle: false, approval: { async request() {
+      assert.equal(jobs.declaration, undefined)
+      asks++
+      return 'allowed-once'
+    } } })
+    const result = await f.definition.execute({ ...risky, run_in_background: background }, f.exec)
+    assert.equal(result.kind, background ? 'background' : 'promoted')
+    assert.equal(asks, 1)
+    assert.ok(jobs.declaration)
+    jobs.kill(result.jobId, f.exec.agent.id, 'finish confirmation test')
+    await jobs.hooks.done
+    assert.equal(asks, 1)
+  }
+})
+
+await test('guard can be disabled and uncertain analysis logs only one redacted event', async () => {
+  const disabled = fixture({ bashCommandGuard: false, approval: { request() { assert.fail('guard is disabled') } } })
+  assert.equal((await disabled.definition.execute(risky, disabled.exec)).status, 'completed')
+  const uncertain = fixture({ approval: { request() { assert.fail('ambiguity is advisory') } } })
+  const value = await uncertain.definition.execute({ command: 'eval "$SECRET_TEXT"; xargs echo "$PRIVATE_PATH"',
+    description: 'Exercise ambiguous shell input' }, uncertain.exec)
+  assert.equal(value.status, 'completed')
+  assert.deepEqual(uncertain.logs, [{ event: 'dsh-ops.command-guard.uncertain', callId: uncertain.exec.callId,
+    input: 'command', mode: 'danger-full-access', codes: ['dynamic-eval', 'xargs-input'], matches: 0 }])
+})
+
+await test('session executor rechecks script identity before confinement and spawn', () => withTempDir('guard-before-prep', async cwd => {
+  const script = path.join(cwd, 'task.sh')
+  fs.writeFileSync(script, 'npm pub\n')
+  const f = fixture({ mode: 'read-only', approval: { async request() { return 'allowed-once' } },
+    beforeExecution() { fs.writeFileSync(script, 'git push -f\n') } })
+  const value = await f.definition.execute({ script_path: script, description: 'Run the supplied script' }, f.exec)
+  assert.equal(value.failure.code, 'COMMAND_GUARD_INPUT_CHANGED')
+  assert.equal(value.failure.effectState, 'none')
+  assert.equal(f.starts.length, 1)
+  assert.equal(f.confine.length, 0)
+  assert.equal(f.calls.length, 0)
+}))
+
+await test('a script appearing after inspection cannot reach background admission', () => withTempDir('guard-script-appears', async cwd => {
+  for (const original of ['missing', 'directory']) {
+    const script = path.join(cwd, original + '.sh')
+    if (original === 'directory') fs.mkdirSync(script)
+    let jobs = 0
+    const f = fixture({ jobs: { start() { jobs++; throw new Error('unexpected job admission') } } })
+    f.services.shellEnv.collect = () => {
+      if (original === 'directory') fs.rmdirSync(script)
+      fs.writeFileSync(script, 'npm pub\n')
+      return {}
+    }
+    const value = await f.definition.execute({ script_path: script, run_in_background: true,
+      description: 'Run checked script if present' }, f.exec)
+    checkGuardFailure(f, value, 'COMMAND_GUARD_INPUT_CHANGED')
+    assert.equal(jobs, 0)
+  }
+}))
+
+await test('a script appearing at the execution boundary is refused before confinement and spawn', () =>
+  withTempDir('guard-script-appears-during-start', async cwd => {
+    const script = path.join(cwd, 'later.sh')
+    const f = fixture({ mode: 'read-only', beforeExecution() { fs.writeFileSync(script, 'npm pub\n') } })
+    const value = await f.definition.execute({ script_path: script, description: 'Check initially missing script' }, f.exec)
+    assert.deepEqual([value.failure.code, value.failure.effectState, value.failure.retry],
+      ['COMMAND_GUARD_INPUT_CHANGED', 'none', 'never'])
+    assert.equal(f.starts.length, 1)
+    assert.equal(f.confine.length, 0)
+    assert.equal(f.calls.length, 0)
+  }))
 
 report('shells-host')

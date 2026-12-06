@@ -14,6 +14,7 @@ import { hostBashDefinition } from './shells/host-tool.js'
 import { withToolChange } from './publication/changes.js'
 import { publicationLeaseError, publicationLeaseState, publicationReady, publicationRegistration } from './publication/reentry.js'
 import { startSessionBash } from './shells/session-execution.js'
+import type { ShellCall } from './shells/types.js'
 import { resolveSessionDirectory } from './adapter/dsh/working-directory.js'
 
 /**
@@ -166,7 +167,7 @@ export interface BashGate {
   watch?(notify: () => void): () => void
 }
 
-export function mountSessionBash(ctx: Context, config: Pick<ResolvedConfig, 'publishBashTool'>, shells: { bash: ShellResolution }, gate: BashGate = { allows: () => true }) {
+export function mountSessionBash(ctx: Context, config: Pick<ResolvedConfig, 'publishBashTool'> & Partial<Pick<ResolvedConfig, 'bashCommandGuard'>>, shells: { bash: ShellResolution }, gate: BashGate = { allows: () => true }) {
   if (!config.publishBashTool) return
   const bash = shells.bash
   if (!bash.available) {
@@ -313,13 +314,14 @@ export function mountSessionBash(ctx: Context, config: Pick<ResolvedConfig, 'pub
       clear(entry)
       if (!publishable) continue
       const base = bashToolDefinition({ file: bash.file, source: bash.source, subprocess: ctx.get('subprocess') })
+      const active = (exec: ShellCall): boolean => entry.published === true && entry.definition === definition
+        && exec.agent !== undefined && entries.has(exec.agent) && allowed(exec.agent)
       const definition = hostBashDefinition(ctx, base,
-        (args, exec, standing, policy, dshEnv, options) => startSessionBash({ ctx, bash, active: () => entry.published === true && entry.definition === definition
-          && exec.agent !== undefined && entries.has(exec.agent) && allowed(exec.agent) },
+        (args, exec, standing, policy, dshEnv, options) => startSessionBash({ ctx, bash, active: () => active(exec) },
           args, exec, standing, policy, dshEnv, options), async (args, session, exec) => {
             const basis = await resolveSessionDirectory(ctx, exec.agent, exec.signal)
             return { workdir: sessionWorkdir(args, { header: { cwd: basis.cwd } }), basis }
-          }, jobs)
+          }, jobs, { bashCommandGuard: config.bashCommandGuard, active })
       publish(entry, definition, generation)
     }
     for (const [agent, entry] of entries) {

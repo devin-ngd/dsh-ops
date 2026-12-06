@@ -9,6 +9,7 @@ import { executorUnavailableMessage } from '../bash-runtime-failure.js'
 import { prepareWorkspace } from '../workspace-preparation.js'
 import { executionRestriction } from '../permissions.js'
 import { isNiubashExecutable, prepareNiubash } from '../niubash/runtime.js'
+import { assertGuardScript } from './command-guard.js'
 
 export function startSessionBash({ ctx, bash, active }: { ctx: ShellContext; bash: { file: string; source: string }; active(): boolean },
   args: Record<string, unknown>, exec: ShellCall, standing: ShellPolicy, policy: ShellPolicy, dshEnv: NodeJS.ProcessEnv, options: ExecutionOptions): ShellExecution {
@@ -30,6 +31,7 @@ export function startSessionBash({ ctx, bash, active }: { ctx: ShellContext; bas
     prepareArgv: async (argv: string[], signal: AbortSignal) => {
       signal.throwIfAborted()
       assertAuthority()
+      assertGuardScript(options.guardScript)
       try {
         const runtime = native ? await prepareNiubash(bash.file, dshEnv.PATH ?? dshEnv.Path ?? process.env.PATH, signal,
           { workspaceRoot: typeof policy.workspaceRoot === 'string' ? policy.workspaceRoot : undefined, mode: policy.mode })
@@ -39,6 +41,7 @@ export function startSessionBash({ ctx, bash, active }: { ctx: ShellContext; bas
         argv[0] = runtime.file
       } catch (error) { throw new Error(executorUnavailableMessage(error)) }
       signal.throwIfAborted()
+      assertGuardScript(options.guardScript)
       await prepareWorkspace(policy)
       signal.throwIfAborted()
       if (policy.mode !== 'danger-full-access') {
@@ -49,6 +52,7 @@ export function startSessionBash({ ctx, bash, active }: { ctx: ShellContext; bas
       }
       signal.throwIfAborted()
       assertAuthority()
+      assertGuardScript(options.guardScript)
       return confinement?.argv ?? argv
     },
     projectResult: (value: ShellResult) => {

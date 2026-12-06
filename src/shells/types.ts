@@ -5,6 +5,7 @@ import type { JsonSchemaNode } from '../adapter/dsh/types.js'
 import type { SandboxExecutionPolicy, SandboxProvider } from '../adapter/dsh/types.js'
 import type { SandboxPolicyService } from '../adapter/dsh/types.js'
 import type { SubprocessRuntime, SubprocessOutputReader } from '../adapter/dsh/types.js'
+import type { GuardScript } from './command-guard.js'
 
 export type ShellCall = Partial<Pick<ToolRunContext, 'agent' | 'callId' | 'rootCallId' | 'signal' | 'token' | 'parent'>>
 export type ShellPolicy = SandboxExecutionPolicy
@@ -42,7 +43,7 @@ export interface ShellExecution {
   signal?: string | null
   sandbox?: ShellResult['sandbox']
 }
-export interface ExecutionOptions { onExpiry?: 'none' }
+export interface ExecutionOptions { onExpiry?: 'none'; guardScript?: GuardScript }
 export interface ShellExecutionSpec extends ExecutionOptions {
   command?: string
   scriptPath?: string
@@ -66,7 +67,7 @@ export interface ShellBase {
   name: string
   description: string
   parameters: JsonSchemaNode & Record<string, unknown> & { properties: Record<string, JsonSchemaNode> }
-  resolve(args: Record<string, unknown>): unknown
+  resolve(args: Record<string, unknown>): ShellExecutionSpec
 }
 export interface LegacyShellDefinition extends ShellBase {
   resolve(args: unknown): ShellExecutionSpec
@@ -92,7 +93,8 @@ export interface ShellJobs {
 }
 interface ShellServices {
   jobs: ShellJobs
-  approval: { request(input: { agent: NonNullable<ShellCall['agent']>; callId?: ShellCall['callId']; toolName: string; reason: string; signal?: AbortSignal }): Promise<string> }
+  approval: { request(input: { agent: NonNullable<ShellCall['agent']>; callId?: ShellCall['callId']; toolName: string;
+    reason: string; displayReason: { en: string; zh: string }; argumentsJson?: string; signal?: AbortSignal }): Promise<string> }
   subprocess: Pick<SubprocessRuntime, 'spawn'>
   sandbox: Pick<SandboxProvider, 'confine'>
   sandboxPolicy: Pick<SandboxPolicyService, 'resolve'>
@@ -100,7 +102,7 @@ interface ShellServices {
 }
 export interface ShellContext {
   get<K extends keyof ShellServices>(name: K): ShellServices[K] | undefined
-  logger?: { warn?(message: string): void }
+  logger?: { warn?(message: string): void; info?(message: string): void }
 }
 export function errorMessage(error: unknown): string {
   return String(typeof error === 'object' && error !== null && 'message' in error ? error.message ?? error : error)

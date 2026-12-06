@@ -73,13 +73,13 @@ await test('Bash follows live cwd without changing the header and exposes its ba
  * @param {string} workspace - the session workspace.
  * @returns {Promise<{agent: object, scope: object, tool: object}>} the scoped call surface.
  */
-async function publishOpsBash(ctx, id, workspace) {
+async function publishOpsBash(ctx, id, workspace, config = {}) {
   const agent = { id, session: { id, header: { cwd: workspace } } }
   const scope = createScope(ctx, agent)
   agent.ctx = scope.ctx
   await ctx.plugin(Subprocess)
   await ctx.plugin(inner => inner.provide('sandboxPolicy', { resolve: () => ({ mode: 'danger-full-access', workspaceRoot: workspace }) }))
-  await ctx.plugin({ inject: ['tools', 'systemPrompt'], apply(inner) { mountSessionBash(inner, { publishBashTool: true }, { bash }) } })
+  await ctx.plugin({ inject: ['tools', 'systemPrompt'], apply(inner) { mountSessionBash(inner, { publishBashTool: true, ...config }, { bash }) } })
   await ctx.serial('agent/created', { agent, source: 'startup' })
   await waitFor(() => ctx.get('tools').get('ops_bash', agent) !== undefined, { what: 'ops_bash publication to the session' })
   const tool = ctx.get('tools').get('ops_bash', agent)
@@ -298,6 +298,65 @@ await test('real background and promoted jobs expose their description in the ho
           assert.ok(['completed', 'failed', 'killed'].includes(settled.status))
           jobs.remove(job.id, agent.id)
         }
+      } finally { await scope.dispose() }
+    })
+  } finally { await shutdown(ctx) }
+})
+
+await test('real session refuses a changed script before background admission and accepts a fresh approval', async () => {
+  const { ctx } = await bootHost()
+  try {
+    await withTempDir('session-guard-script', async workspace => {
+      const file = path.join(workspace, 'task.sh')
+      const marker = path.join(workspace, 'guard-probe.txt')
+      const safeFixture = 'if false; then npm pub; fi\nprintf RAN > guard-probe.txt\n'
+      fs.writeFileSync(file, safeFixture)
+      const { agent, scope } = await publishOpsBash(ctx, 'shells-session-guard', workspace)
+      try {
+        let asks = 0
+        await ctx.plugin(inner => inner.provide('approval', { async request(req) {
+          asks++
+          assert.equal(req.agent, agent)
+          assert.equal(JSON.parse(req.argumentsJson).script_path, 'task.sh')
+          assert.equal(req.argumentsJson.includes('npm pub'), false)
+          if (asks === 1) fs.writeFileSync(file, 'printf MUTATED > guard-probe.txt\n')
+          return 'allowed-once'
+        } }))
+        await ctx.plugin(inner => inner.provide('agents', { get: id => id === agent.id ? agent : undefined }))
+        await ctx.plugin(LocalJobs, {})
+        let jobs
+        await ctx.plugin(inner => { jobs = inner.get('jobs'); jobs.attachController(agent.id) })
+        await waitFor(() => ctx.get('tools').get('ops_bash', agent)?.parameters.properties.run_in_background !== undefined,
+          { what: 'guarded session background publication' })
+        const args = { description: 'Run inspected script', script_path: 'task.sh' }
+        const run = (id, extra) => executeCall(ctx, { name: 'ops_bash', callId: id, agent, signal: signal(), arguments: { ...args, ...extra } })
+        const refused = await run('guard-changed', { run_in_background: true })
+        assert.equal(refused.isError, false, JSON.stringify(refused))
+        assert.equal(refused.value.failure.code, 'COMMAND_GUARD_INPUT_CHANGED')
+        assert.equal(refused.value.failure.effectState, 'none')
+        assert.equal(jobs.list(agent.id).length, 0)
+        assert.equal(fs.existsSync(marker), false)
+        fs.writeFileSync(file, safeFixture)
+        const accepted = await run('guard-fresh', {})
+        assert.equal(accepted.isError, false, JSON.stringify(accepted))
+        assert.equal(accepted.value.status, 'completed', JSON.stringify(accepted))
+        assert.equal(asks, 2)
+        assert.equal(fs.readFileSync(marker, 'utf8'), 'RAN')
+      } finally { await scope.dispose() }
+    })
+  } finally { await shutdown(ctx) }
+})
+
+await test('session publication honors an explicit guard opt-out', async () => {
+  const { ctx } = await bootHost()
+  try {
+    await withTempDir('session-guard-off', async workspace => {
+      const { agent, scope, tool } = await publishOpsBash(ctx, 'session-guard-off', workspace, { bashCommandGuard: false })
+      try {
+        const value = await tool.execute({ command: 'if false; then npm pub; fi; printf OPT_OUT',
+          description: 'Check configured confirmation opt-out' }, { agent, signal: signal() })
+        assert.equal(value.status, 'completed', JSON.stringify(value))
+        assert.equal(value.stdout.text, 'OPT_OUT')
       } finally { await scope.dispose() }
     })
   } finally { await shutdown(ctx) }

@@ -21,7 +21,7 @@
 export const LEGACY_FASTCTX_KEYS = Object.freeze(['serverName', 'enableShellTools', 'toolCallTimeoutMs'])
 export const CORE_CONFIG_KEYS = Object.freeze([
   ...LEGACY_FASTCTX_KEYS, 'binaryPath', 'required', 'shellPolicy', 'deniedHostTools', 'promptPolicy',
-  'extraGuidance', 'bashPath', 'publishBashTool', 'allowSystemShellFallback', 'denyCredentialReads', 'configUpdateVersion', 'indexCache',
+  'extraGuidance', 'bashPath', 'publishBashTool', 'bashCommandGuard', 'allowSystemShellFallback', 'denyCredentialReads', 'configUpdateVersion', 'indexCache',
   'downloadGuard', 'spillRetentionDays', 'spillTotalBudgetMiB', 'spillSweepEnabled', 'resultCache', 'disk',
 ])
 
@@ -84,6 +84,12 @@ function optionalBoolean(raw: Record<string, unknown>, key: string, fallback: bo
   if (typeof value !== 'boolean') {
     throw new ConfigError(`${key} must be a boolean, got ${JSON.stringify(value)}`)
   }
+  return value
+}
+
+function strictBashCommandGuard(value: unknown): boolean {
+  if (value === undefined) return true
+  if (typeof value !== 'boolean') throw new ConfigError('bashCommandGuard must be a boolean')
   return value
 }
 
@@ -212,6 +218,7 @@ export interface ResolvedConfig {
   extraGuidance: string
   bashPath: string | undefined
   publishBashTool: boolean
+  bashCommandGuard: boolean
   allowSystemShellFallback: boolean
   downloadGuard: DownloadGuardConfig
   /** Spill files older than this many days are evicted; 0 reports only. */
@@ -287,6 +294,7 @@ export function resolveConfig(rawConfig?: unknown): ResolvedConfig {
     extraGuidance: optionalString(raw, 'extraGuidance') ?? '',
     bashPath: optionalString(raw, 'bashPath'),
     publishBashTool: optionalBoolean(raw, 'publishBashTool', true),
+    bashCommandGuard: strictBashCommandGuard(raw.bashCommandGuard),
     // There is deliberately no `pwshPath`: the host owns its PowerShell
     // selection. Ambient bash discovery requires explicit operator opt-in.
     allowSystemShellFallback: optionalBoolean(raw, 'allowSystemShellFallback', false),

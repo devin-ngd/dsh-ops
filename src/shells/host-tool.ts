@@ -5,7 +5,8 @@ import type { JsonSchemaNode } from '../adapter/dsh/types.js'
 import type { ShellContext, ShellBase, ShellCall, ShellPolicy, CreateShellExecution, StartShell, ShellExecution, ShellJobs, HostBashResult, HostShellDefinition } from './types.js'
 import { errorMessage } from './types.js'
 import { BashArgumentError, isBashArgumentError } from './argument-error.js'
-import { approveBashPolicy } from './approval.js'
+import { approveBashGuard, approveBashPolicy, assertBashAuthority, validateBashEscalation } from './approval.js'
+import { assertGuardScript, inspectBashInput } from './command-guard.js'
 import { HOST_BASH_OUTPUT_SCHEMA, hostFailure, hostForeground, renderHostBash } from './host-contract.js'
 import { BashJobAdmissionError, startBashJob, waitOnBashJob } from './jobs.js'
 import { createJsonDigestProjection } from './json-digest.js'
@@ -18,7 +19,9 @@ export const HOST_MAX_BASH_TIMEOUT_MS = 600_000
 
 export function hostBashDefinition(ctx: ShellContext, base: ShellBase, createExecution: CreateShellExecution,
   resolveWorkdir: (args: Record<string, unknown>, session: NonNullable<ShellCall['agent']>['session'] | undefined, exec: ShellCall) => unknown,
-  jobs?: ShellJobs): HostShellDefinition {
+  jobs?: ShellJobs, { bashCommandGuard = true, active = () => true }: {
+    bashCommandGuard?: boolean; active?(exec: ShellCall): boolean
+  } = {}): HostShellDefinition {
   // The registry arrives already bound by the component (`ctx.inject(['jobs'], …)`), exactly as the
   // host's own bash tool does it. Re-reading a tracked service at call time returns a fresh traceable
   // proxy, so an identity comparison against the definition-time value can never hold and must not
@@ -50,7 +53,7 @@ export function hostBashDefinition(ctx: ShellContext, base: ShellBase, createExe
       let process: ShellExecution | undefined
       try {
         if (!input || typeof input !== 'object' || Array.isArray(input)) throw new BashArgumentError('invalid arguments: expected an object', 'arguments')
-        const args = input as Record<string, unknown>
+        const args = { ...input } as Record<string, unknown>
         const unknown = Object.keys(args).find(key => !Object.hasOwn(parameters.properties, key))
         if (unknown !== undefined) throw new BashArgumentError(`invalid arguments: unknown key ${JSON.stringify(unknown)}; this tool accepts ${Object.keys(parameters.properties).join(', ')}`, unknown)
         if (args.run_in_background !== undefined && typeof args.run_in_background !== 'boolean') throw new BashArgumentError('invalid run_in_background: expected a boolean', 'run_in_background')
@@ -64,17 +67,32 @@ export function hostBashDefinition(ctx: ShellContext, base: ShellBase, createExe
           local.workdir = resolved.workdir
         } else local.workdir = resolved
         // Pure validation occurs before approval, job admission or physical preparation.
-        base.resolve(local)
+        const spec = base.resolve(local)
         if (typeof args.description !== 'string' || !args.description.trim()) throw new BashArgumentError('invalid description: expected a non-empty string', 'description')
         if (!exec.agent?.session?.id) return hostFailure('EXECUTOR_UNAVAILABLE: an authoritative session is required.', timeoutMs)
-        const standing = ctx.get('sandboxPolicy')?.resolve({ session: exec.agent.session })
-        if (!standing || !['read-only', 'workspace-write', 'danger-full-access'].includes(standing.mode)) return hostFailure('EXECUTOR_UNAVAILABLE: authoritative session policy is unavailable.', timeoutMs)
+        const current = ctx.get('sandboxPolicy')?.resolve({ session: exec.agent.session })
+        if (!current || !['read-only', 'workspace-write', 'danger-full-access'].includes(current.mode)) return hostFailure('EXECUTOR_UNAVAILABLE: authoritative session policy is unavailable.', timeoutMs)
+        const standing = { ...current, additionalWritableRoots: current.additionalWritableRoots?.slice() }
+        validateBashEscalation(args, standing)
+        exec.signal?.throwIfAborted()
+        const guard = bashCommandGuard ? inspectBashInput(spec, standing) : undefined
+        if (guard?.decision.uncertainty.length) {
+          try {
+            ctx.logger?.info?.(JSON.stringify({ event: 'dsh-ops.command-guard.uncertain', callId: exec.callId,
+              input: spec.command === undefined ? 'script_path' : 'command', mode: standing.mode,
+              codes: guard.decision.uncertainty, matches: guard.decision.matches.length }))
+          } catch { /* Diagnostics cannot change command admission. */ }
+        }
         policy = await approveBashPolicy(ctx, args, exec, standing)
+        if (guard?.decision.matches.length) await approveBashGuard(ctx, args, exec, guard.decision)
         exec.signal?.throwIfAborted()
         const dshEnv = ctx.get('shellEnv')?.collect(exec) ?? {}
+        if (!active(exec)) throw new Error('AUTHORITY_CHANGED: Bash is no longer authorized; no command executed.')
+        assertBashAuthority(ctx, exec, standing)
+        assertGuardScript(guard?.script)
         const approvedPolicy = policy
         const start: StartShell = async (execution, options) => {
-          process = await createExecution(local, execution, standing, approvedPolicy, dshEnv, options)
+          process = await createExecution(local, execution, standing, approvedPolicy, dshEnv, { ...options, guardScript: guard?.script })
           return process
         }
         if (jobs) {

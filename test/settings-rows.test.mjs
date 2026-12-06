@@ -9,6 +9,8 @@ import { hasStatus, statusView } from '../lib/client/detail.js'
 import { en } from '../lib/client/locales.js'
 import { Config, effectiveMode, hostConfig, resolveMergedConfig } from '../lib/settings/merged.js'
 import { readRowValues as draftFor } from '../lib/client/row-schema.js'
+import { resolveConfig } from '../lib/config.js'
+import { resolveModeConfig } from '../lib/presets/config.js'
 const t = key => en[key]
 const SWITCHES = ['bash', 'hidePwsh', 'hideOfficialTools', 'dynamicTools']
 /** The bundle card: the four gates; the default preset is an action, not a switch. */
@@ -41,7 +43,7 @@ await test('the page matches the host descriptor, and the opt-in switches share 
 
 await test('built-in presets hide PowerShell by default and preserve explicit opt-out', () => {
   const merged = resolveMergedConfig({})
-  assert.deepEqual(merged.global, { bash: true, hidePwsh: true, hideOfficialTools: true, dynamicTools: true })
+  assert.deepEqual(merged.global, { bash: true, bashCommandGuard: true, hidePwsh: true, hideOfficialTools: true, dynamicTools: true })
   for (const section of ['minimal', 'standard', 'ptc', 'ops-ptc', 'cordis']) {
     assert.equal(merged[section].config.bash, true, `${section}.bash`)
     assert.equal(merged[section].config.hidePwsh, true, `${section}.hidePwsh`)
@@ -54,7 +56,7 @@ await test('built-in presets hide PowerShell by default and preserve explicit op
   assert.equal('global.forceDefaultOpsPtc' in draft, false, 'the default preset is an action, not a switch')
   // The removed switch still loads a profile that saved it instead of failing on an unknown key.
   assert.deepEqual(resolveMergedConfig({ global: { forceDefaultOpsPtc: true } }).global,
-    { bash: true, hidePwsh: true, hideOfficialTools: true, dynamicTools: true })
+    { bash: true, bashCommandGuard: true, hidePwsh: true, hideOfficialTools: true, dynamicTools: true })
   assert.equal(draft['standard.bash'], true)
   assert.equal(draft['standard.hidePwsh'], true)
   assert.equal(draft['panel.enabled'], false)
@@ -68,6 +70,18 @@ await test('a preset switch only applies while its bundle switch is on', () => {
   // The mode keeps the saved intent; only the effective slice is gated.
   const off = resolveMergedConfig({ global: { hideOfficialTools: false }, standard: { hideOfficialTools: true } })
   assert.equal(off.standard.config.hideOfficialTools, true)
+})
+
+await test('YAML guard default and explicit opt-out survive mode assembly and host normalization', () => {
+  const config = resolveMergedConfig({ global: { forceDefaultOpsPtc: false, bashCommandGuard: false } })
+  assert.equal(hostConfig(config).global.bashCommandGuard, false)
+  assert.equal(config.standard.config.bashCommandGuard, true)
+  assert.equal(resolveModeConfig(effectiveMode(config.standard, config.global), 'standard').bashCommandGuard, false)
+  for (const bashCommandGuard of [null, 'false', 0]) {
+    assert.throws(() => resolveConfig({ bashCommandGuard }), /bashCommandGuard.*boolean/)
+    assert.throws(() => resolveMergedConfig({ global: { bashCommandGuard } }), /bashCommandGuard.*boolean/)
+    assert.throws(() => resolveMergedConfig({ standard: { bashCommandGuard } }), /bashCommandGuard.*boolean/)
+  }
 })
 
 await test('only changed switches are written, as nested paths', () => {

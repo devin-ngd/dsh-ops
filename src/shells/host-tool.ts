@@ -83,8 +83,9 @@ export function hostBashDefinition(ctx: ShellContext, base: ShellBase, createExe
               codes: guard.decision.uncertainty, matches: guard.decision.matches.length }))
           } catch { /* Diagnostics cannot change command admission. */ }
         }
-        policy = await approveBashPolicy(ctx, args, exec, standing)
-        if (guard?.decision.matches.length) await approveBashGuard(ctx, args, exec, guard.decision)
+        const command = { command: spec.command, scriptPath: spec.scriptPath }
+        policy = await approveBashPolicy(ctx, args, exec, standing, command)
+        if (guard?.decision.matches.length) await approveBashGuard(ctx, args, exec, guard.decision, policy.mode, command)
         exec.signal?.throwIfAborted()
         const dshEnv = ctx.get('shellEnv')?.collect(exec) ?? {}
         if (!active(exec)) throw new Error('AUTHORITY_CHANGED: Bash is no longer authorized; no command executed.')

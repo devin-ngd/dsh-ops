@@ -462,19 +462,31 @@ await test('authority changes during a guard ask reject even with an allowed-onc
 
 await test('each call requests widening then one combined risk confirmation with complete arguments', async () => {
   const asks = []
-  const args = { command: 'echo x > .env; npm pub', description: 'Publish after configuration change',
-    sandbox_permissions: 'danger-full-access', justification: '需要临时扩大权限' }
+  const args = { command: 'echo x > .env; npm pub # \u202e\r\nprintf done', description: 'Publish after configuration change',
+    sandbox_permissions: 'danger-full-access', justification: '需要临时扩大权限\r\n写入\u200b配置' }
   const f = fixture({ mode: 'read-only', approval: { async request(req) { asks.push(req); return 'allowed-once' } } })
   for (let index = 0; index < 2; index++) {
     assert.equal((await f.definition.execute(args, f.exec)).status, 'completed')
     assert.equal(asks.length, 2 * (index + 1))
     const [widen, guard] = asks.slice(-2)
     assert.equal(widen.reason, args.justification)
-    assert.equal(widen.displayReason.zh, args.justification)
+    assert.equal(guard.reason, 'Modify a sensitive path / Publish an artifact to a package registry')
+    const command = '$ echo x > .env; npm pub # [RLO]'
+    assert.deepEqual(widen.displayReason.zh.split('\n'), [command, '提权 · 需要临时扩大权限 写入[ZWSP]配置',
+      'read-only → danger-full-access · 需确认'])
+    assert.deepEqual(widen.displayReason.en.split('\n'), [command, 'Raise permissions · 需要临时扩大权限 写入[ZWSP]配置',
+      'read-only → danger-full-access · Confirmation required'])
+    assert.deepEqual(guard.displayReason.zh.split('\n'), [command, '写入敏感路径 / 向包仓库发布制品', 'danger-full-access · 需确认'])
+    assert.deepEqual(guard.displayReason.en.split('\n'), [command, guard.reason, 'danger-full-access · Confirmation required'])
     assert.match(guard.displayReason.zh, /敏感路径.*发布/)
     for (const req of [widen, guard]) {
       assert.equal(req.callId, f.exec.callId)
+      assert.equal(req.agent, f.exec.agent)
+      assert.equal(req.signal, f.exec.signal)
+      assert.equal(req.toolName, f.definition.name)
+      assert.equal(req.argumentsJson, JSON.stringify(args))
       assert.deepEqual(JSON.parse(req.argumentsJson), args)
+      for (const text of Object.values(req.displayReason)) assert.doesNotMatch(text, /[\u200b\u202e]/u)
     }
   }
   assert.equal(f.calls.length, 2)

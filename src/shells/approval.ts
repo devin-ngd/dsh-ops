@@ -5,6 +5,7 @@ import { BashArgumentError } from './argument-error.js'
 import { BASH_TOOL_NAME } from './constants.js'
 import { sameAuthority } from '../authority-paths.js'
 import { formatGuardApprovalReason, type GuardDecision } from './command-guard.js'
+import { formatApprovalText, type ApprovalCommand, type ApprovalTextInput } from './approval-text.js'
 
 const modes: ShellPolicy['mode'][] = ['read-only', 'workspace-write', 'danger-full-access']
 type EscalationArgs = Record<string, unknown> & { sandbox_permissions?: 'workspace-write' | 'danger-full-access'; justification?: string }
@@ -33,7 +34,7 @@ export function assertBashAuthority(ctx: ShellContext, exec: ShellCall, standing
 }
 
 async function requestOnce(ctx: ShellContext, args: EscalationArgs, exec: ShellCall,
-  prefix: 'APPROVAL' | 'COMMAND_GUARD', detail: ReturnType<typeof formatGuardApprovalReason>): Promise<void> {
+  prefix: 'APPROVAL' | 'COMMAND_GUARD', reason: string, text: ApprovalTextInput): Promise<void> {
   const { signal, agent, callId } = exec
   signal?.throwIfAborted()
   let outcome: string = 'unavailable'
@@ -45,8 +46,9 @@ async function requestOnce(ctx: ShellContext, args: EscalationArgs, exec: ShellC
     if (agent && approval?.request) {
       // These are the validated tool arguments, before cwd resolution and timeout clamping.
       const argumentsJson = JSON.stringify(args)
+      const { displayReason } = formatApprovalText(text)
       outcome = await Promise.race([approval.request({ agent, callId, toolName: BASH_TOOL_NAME,
-        ...detail, argumentsJson, signal }), cancellation])
+        reason, displayReason, argumentsJson, signal }), cancellation])
     }
   } catch {
     signal?.throwIfAborted()
@@ -60,15 +62,19 @@ async function requestOnce(ctx: ShellContext, args: EscalationArgs, exec: ShellC
   throw new Error(`${prefix}_${result.toUpperCase()}: approval was ${result}; no command executed.`)
 }
 
-export async function approveBashPolicy(ctx: ShellContext, args: EscalationArgs, exec: ShellCall, standing: ShellPolicy): Promise<ShellPolicy> {
+export async function approveBashPolicy(ctx: ShellContext, args: EscalationArgs, exec: ShellCall,
+  standing: ShellPolicy, command: ApprovalCommand): Promise<ShellPolicy> {
   validateBashEscalation(args, standing)
   if (args.sandbox_permissions === undefined || args.sandbox_permissions === standing.mode) return standing
   const reason = args.justification!
-  await requestOnce(ctx, args, exec, 'APPROVAL', { reason, displayReason: { en: reason, zh: reason } })
+  await requestOnce(ctx, args, exec, 'APPROVAL', reason, { ...command, kind: 'sandbox-escalation',
+    mode: standing.mode, targetMode: args.sandbox_permissions, justification: reason })
   assertBashAuthority(ctx, exec, standing)
   return { ...standing, mode: args.sandbox_permissions }
 }
 
-export async function approveBashGuard(ctx: ShellContext, args: EscalationArgs, exec: ShellCall, decision: GuardDecision): Promise<void> {
-  await requestOnce(ctx, args, exec, 'COMMAND_GUARD', formatGuardApprovalReason(decision))
+export async function approveBashGuard(ctx: ShellContext, args: EscalationArgs, exec: ShellCall,
+  decision: GuardDecision, mode: ShellPolicy['mode'], command: ApprovalCommand): Promise<void> {
+  const { reason, displayReason: reasons } = formatGuardApprovalReason(decision)
+  await requestOnce(ctx, args, exec, 'COMMAND_GUARD', reason, { ...command, kind: 'command-guard', mode, reasons })
 }

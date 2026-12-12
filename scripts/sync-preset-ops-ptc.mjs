@@ -17,7 +17,7 @@
  *
  * WHAT CHANGES. The row id becomes `preset-ops-ptc`; the preset config's
  * `id`, `name`, `description` and `order` become `ops-ptc`, `OPS (PTC)`,
- * a one-sentence description and `6` (official rows use 1-4 and PTC uses 2, so
+ * a one-sentence description and `6` (PTC uses 2 on DSH 0.2 and 3 on 0.3 RC1, so
  * order 6 sorts OPS last). Everything else, `config.plugins` included, stays
  * byte for byte upstream.
  *
@@ -493,7 +493,7 @@ export function generateFragment(sourceText) {
   )
   body = replaceExactly(
     body,
-    /^([ \t]*)order: 2$/m,
+    /^([ \t]*)order: [23]$/m,
     (indent) => indent + 'order: ' + PRESET_ORDER,
     'preset order',
   )

@@ -113,7 +113,7 @@ Direct `git+https` installation and unbuilt source checkouts lack the complete r
 
 #### Update
 
-The 0.5 series supports DSH **0.2.2-rc.1 and later 0.2.2 releases**, plus **0.2.3-alpha.2** and **0.3.0-rc.1**. This includes Cordis 4.2 root access and the PTC scoped-REPL output syntax. See
+The 0.5 series supports DSH **0.2.2-rc.1 and later 0.2.2 releases**, plus **0.2.3-alpha.2** and **0.3.0-rc.1**. For `ops-ptc`, hosts with `tools.include` use the RC1 PTC registry. Older hosts keep their PTC executor. This includes Cordis 4.2 root access and the PTC scoped-REPL output syntax. See
 [host versions and display metadata](docs/usage.md#host-compatibility-and-display-metadata)
 for component icon exports, profile refresh and config/schema checks.
 

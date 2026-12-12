@@ -1,5 +1,6 @@
 /** Inspect public presentation before publishing a replacement. Inspection is
  * marked by exact context identity and never becomes a provider request. */
+import { presentationStep } from '../adapter/dsh/tools.js'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import type { Agent, AssembleContext, PromptAssembly, SystemPrompt, ToolActivationContext } from '../adapter/dsh/types.js'
 
@@ -12,7 +13,7 @@ const ambient = new AsyncLocalStorage<number>()
 export function isPresentationProbe(context: AssembleContext): boolean { return probes.has(context) }
 export async function inspectPresentation(prompt: Pick<SystemPrompt, 'assemble'>, agent: Agent, signal?: AbortSignal,
   modelSelection?: ToolActivationContext['modelSelection']): Promise<PromptAssembly> {
-  const context: AssembleContext = { scope: agent, agent, signal, ...(modelSelection === undefined ? {} : { modelSelection }) }
+  const context: AssembleContext = { scope: agent, agent, signal, ...await presentationStep(agent), ...(modelSelection === undefined ? {} : { modelSelection }) }
   probes.add(context)
   try {
     return await ambient.run((ambient.getStore() ?? 0) + 1, () => prompt.assemble(context))

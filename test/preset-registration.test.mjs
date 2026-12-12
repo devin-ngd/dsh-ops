@@ -176,6 +176,17 @@ await test('a root registers the full ops-ptc definition through the host preset
   assert.ok(bash !== undefined && typeof bash.disabled === 'object' && bash.disabled !== null, 'the !!js expression is preserved for the loader')
 })
 
+await test('a host with tools.include loads the registry-based RC1 fragment', async () => {
+  const { root } = stubRoot(stubRegistry())
+  const get = root.get
+  root.get = name => name === 'tools' ? { include() {} } : get(name)
+  const definition = await readOpsPtcDefinition({}, root)
+  assert.equal(definition.id, 'ops-ptc')
+  const names = definition.plugins.map(plugin => plugin.name)
+  assert.ok(names.includes('@deepseek-ai/dsh-tool-registry-ptc'))
+  assert.ok(!names.includes('@deepseek-ai/dsh-tool-executor-ptc'))
+})
+
 await test('the preset fragment is parsed by the host loader, not by this plugin', async () => {
   const definition = await readOpsPtcDefinition({}, { logger: { warn: () => {} } })
   assert.ok(definition !== undefined)

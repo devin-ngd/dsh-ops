@@ -1,5 +1,5 @@
 /** DSH 0.2 admission and 0.3 root registries. Neither path changes host methods. */
-import type { Agent, Context, ToolActivationContext, ToolDefinition, ToolExecution, ToolRuntime } from './types.js'
+import type { Agent, AssembleContext, Context, ToolActivationContext, ToolDefinition, ToolExecution, ToolRuntime } from './types.js'
 
 type Source = { get(name: string, scope?: object): ToolDefinition | undefined; getAll(scope?: object): readonly ToolDefinition[] }
 type Registry = Source & { include(source: Source): () => void }
@@ -15,6 +15,20 @@ type StepContext = { toolStep?: Step; toolSet?: object }
 /** Each host supplies one of these two public APIs. */
 export function hasRegistry(tools: ToolRuntime): tools is ToolRuntime & Registry {
   return 'include' in tools && typeof tools.include === 'function' && 'getAll' in tools && typeof tools.getAll === 'function'
+}
+
+type ProbeStep = AssembleContext extends { toolStep?: infer T } ? T : Step
+
+/** RC1 emits PTC instructions only for a captured step. Use the current Agent root for read-only checks. */
+export async function presentationStep(agent: Agent): Promise<{ toolStep?: ProbeStep }> {
+  const tools = agent.ctx?.get('tools')
+  if (!tools || !hasRegistry(tools)) return {}
+  const pipeline: {
+    ToolExecutionPipeline: unknown
+    ToolStep?: { capture(source: Pick<Registry, 'getAll'>, agent: Agent): ProbeStep }
+  } = await import('@deepseek-ai/dsh-tools/pipeline')
+  if (!pipeline.ToolStep) throw new Error('DSH registry requires ToolStep.capture for presentation checks')
+  return { toolStep: pipeline.ToolStep.capture(tools, agent) }
 }
 
 export function stepOf(context: object): object | undefined {

@@ -29,7 +29,7 @@ the sync script, how to make it the default, and the ordering required before di
 
 ## The fragment and the sync script
 
-`presets/ops-ptc.patch.yml` is generated; do not hand-edit it:
+Hosts with `tools.include` load `presets/ops-ptc.rc1.patch.yml`. Regenerate it with `--source <RC1 ptc.patch.yml> --out presets/ops-ptc.rc1.patch.yml`. RC1 reads the current agent’s PTC instructions only for a captured tool step. OPS uses `ToolStep.capture` for read-only presentation checks before executing an SDK call. Older hosts load `presets/ops-ptc.patch.yml`. Both files are generated.
 
 - Source: `@deepseek-ai/dsh-web-app/presets/ptc.patch.yml`; the generator
   `scripts/sync-preset-ops-ptc.mjs` edits the upstream text at anchored lines, preserving `!!js` expressions,

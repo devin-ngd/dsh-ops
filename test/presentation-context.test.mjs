@@ -1,4 +1,5 @@
 /** Presentation probes must resolve the same agent variables as a provider assembly. */
+import { registerHooks } from 'node:module'
 import { createScope } from '@deepseek-ai/dsh-scope'
 import { renderPrompt } from '@deepseek-ai/dsh-system-prompt'
 import { activationIsPtc, inspectPresentation, isNativePresentation, isPresentationProbe } from '../lib/presentation.js'
@@ -100,5 +101,27 @@ await test('failed inspection retires probe identity and preserves the original 
     assert.equal(isPresentationProbe(observed), false)
   } finally { await shutdown(ctx) }
 }))
+
+await test('a registry probe captures the current root for each assembly', async () => {
+  const pipeline = 'export const ToolStep = { capture(tools, agent) { return { agent, declarations: tools.getAll(agent) } } }'
+  const hooks = registerHooks({ resolve(specifier, context, next) {
+    return specifier === '@deepseek-ai/dsh-tools/pipeline'
+      ? { shortCircuit: true, url: 'data:text/javascript,' + encodeURIComponent(pipeline) }
+      : next(specifier, context)
+  } })
+  try {
+    let name = 'run_code'
+    const tools = { include() {}, getAll(scope) { assert.equal(scope, agent); return [{ name }] } }
+    const agent = { ctx: { get: key => key === 'tools' ? tools : undefined } }
+    const prompt = { assemble(context) {
+      assert.equal(isPresentationProbe(context), true)
+      assert.equal(context.toolStep.agent, agent)
+      return { tools: context.toolStep.declarations }
+    } }
+    assert.deepEqual((await inspectPresentation(prompt, agent)).tools, [{ name: 'run_code' }])
+    name = 'read'
+    assert.deepEqual((await inspectPresentation(prompt, agent)).tools, [{ name: 'read' }])
+  } finally { hooks.deregister() }
+})
 
 report('presentation-context')

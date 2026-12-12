@@ -91,7 +91,7 @@ export interface RegistrationOptions {
   load?: FragmentLoader
   /** Replace the warning sink (tests only); defaults to the row logger. */
   warn?: (message: string) => void
-  /** Replace the fragment path (tests only); defaults to {@link FRAGMENT_FILE}. */
+  /** Replace the fragment path (tests only); defaults to the fragment for the host tool registry. */
   file?: string
   /** Replace the host entry anchor (tests only); defaults to `process.argv[1]`. */
   hostEntry?: string
@@ -445,9 +445,13 @@ export async function readOpsPtcDefinition(options: RegistrationOptions, root: C
       warn(options, root, `dsh-ops: cannot resolve ${APP_BOOT} from this plugin or the running host; the ops-ptc preset stays unavailable.`)
       return undefined
     }
-    const definition = definitionFromPatches(load(BIN_NAME, options.file ?? FRAGMENT_FILE))
+    const tools = service<{ include?: unknown }>(root, 'tools')
+    const file = options.file ?? (typeof tools?.include === 'function'
+      ? path.join(path.dirname(FRAGMENT_FILE), 'ops-ptc.rc1.patch.yml')
+      : FRAGMENT_FILE)
+    const definition = definitionFromPatches(load(BIN_NAME, file))
     if (definition === undefined) {
-      warn(options, root, `dsh-ops: preset fragment ${options.file ?? FRAGMENT_FILE} declares no ops-ptc preset; the preset stays unavailable.`)
+      warn(options, root, `dsh-ops: preset fragment ${file} declares no ops-ptc preset; the preset stays unavailable.`)
       return undefined
     }
     return definition

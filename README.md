@@ -83,7 +83,7 @@ dsh plugin --profile dsh-tui add dsh-ops
 
 #### 更新方法
 
-宿主支持 DSH **0.2.2-rc.1 及之后的 0.2.2 版本**，另支持 **0.2.3-alpha.2** 和 **0.3.0-rc.1**。适配包含 Cordis 4.2 root 访问以及 PTC scoped-repl 输出语法；详见双语宿主集成说明。
+宿主支持 DSH **0.2.2-rc.1 及之后的 0.2.2 版本**，另支持 **0.2.3-alpha.2** 和 **0.3.0-rc.1**。注册 `ops-ptc` 时，提供 `tools.include` 的 RC1 宿主使用上游 PTC 工具注册表，旧宿主继续使用原执行器。适配包含 Cordis 4.2 root 访问以及 PTC scoped-repl 输出语法；详见双语宿主集成说明。
 组件图标导出、profile 刷新及配置/schema 检查见
 [宿主兼容范围与展示元数据](docs/使用指南.md#宿主兼容范围与展示元数据)。
 

@@ -3,6 +3,7 @@ import type { Agent, Context, ToolActivationContext, ToolDefinition } from '../a
 import type {} from '../adapter/dsh/types.js'
 import { onToolChange, withToolChange } from './changes.js'
 import { publicationError, publicationLeaseState, publicationOwnerLive, publicationRegistration } from './reentry.js'
+import { executable, hasRegistry, offered } from '../adapter/dsh/tools.js'
 import { publicationAdmission } from './registrar.js'
 import { loadScopes } from '../adapter/dsh/host.js'
 import { RAW_OFFICIAL_REPLACEMENTS } from '../capabilities/replacements.js'
@@ -54,6 +55,66 @@ export function mountReplacements(root: Context, publication: ReplacementPublica
   root.inject(['tools'], async ctx => {
     const tools = ctx.get('tools')
     if (!tools) return
+    const registry: boolean = hasRegistry(tools)
+    if (registry) {
+      const masks = new Map<Agent, { names: string[]; lift(): void }>()
+      const failed = new WeakSet<Agent>()
+      const active = new Set(ctx.get('agents')?.list() ?? [])
+      let reconciling = false
+      const refresh = () => {
+        if (reconciling) return
+        reconciling = true
+        try {
+          for (const agent of active) {
+            const deny: string[] = []
+            if (!keepOfficial() && !failed.has(agent) && gate.allows(agent)) {
+              const program = tools.get('run_code', agent) !== undefined
+              for (const [name, counterpart] of targets) {
+                const own = offered(agent, counterpart)
+                if (!own) continue
+                const raw = (RAW_OFFICIAL_REPLACEMENTS as Record<string, ApiName>)[name]
+                if (program ? ptc?.servable(agent)?.has(raw) : tools.get(counterpart, agent) === own) deny.push(name)
+              }
+            }
+            const previous = masks.get(agent)
+            if (previous && deny.length === previous.names.length && deny.every((name, i) => name === previous.names[i])) continue
+            previous?.lift()
+            masks.delete(agent)
+            if (deny.length) {
+              const lift = publicationRegistration(agent.ctx, () => agent.ctx.get('tools')!.restrict({ deny }))
+              masks.set(agent, { names: deny, lift })
+            }
+          }
+        } finally { reconciling = false }
+      }
+      ctx.on('agent/created', ({ agent }) => { active.add(agent); refresh() })
+      ctx.on('agent/disposed', ({ agent }) => {
+        active.delete(agent)
+        masks.get(agent)?.lift()
+        masks.delete(agent)
+      })
+      ctx.on('session/event', (_session, event) => {
+        if (['agent-preset/selected', 'step/end', 'sandbox/mode'].includes(event.type)) refresh()
+      })
+      ctx.on('tools/post-execute', async (exec, result, next) => {
+        const decision = await next()
+        if (decision.kind === 'accept' && exec.agent && [...targets.values()].includes(exec.name)
+          && unrecoverableCounterpartRuntime((result as { value?: unknown } | undefined)?.value)) {
+          failed.add(exec.agent)
+          refresh()
+        }
+        return decision
+      })
+      onToolChange(ctx, refresh)
+      if (gate.watch) ctx.effect(() => gate.watch!(refresh), 'dsh-ops: scoped replacement observer')
+      ctx.effect(() => () => {
+        active.clear()
+        for (const { lift } of masks.values()) lift()
+        masks.clear()
+      }, 'dsh-ops: scoped replacements')
+      refresh()
+      return
+    }
     const { scopeChainOf, bindScopeParent } = await loadScopes()
     const sources = new WeakSet<ToolDefinition>()
     const entries = new Map<Agent, Entry>()
@@ -139,7 +200,7 @@ export function mountReplacements(root: Context, publication: ReplacementPublica
         if (!source || sources.has(source)) continue
         // The host has no public predicate reader for foreign conditional tools.
         // Leave an official tool with its own unknown condition untouched.
-        return tools.executable(name, scope) === source ? source : undefined
+        return executable(tools, name, scope) === source ? source : undefined
       }
       return undefined
     }
@@ -161,7 +222,7 @@ export function mountReplacements(root: Context, publication: ReplacementPublica
           sources.add(definition)
           const dispose = publicationRegistration(agent.ctx, () => {
             if (!isCurrent(agent, entry)) return () => {}
-            const unregister = agent.ctx.get('tools')!.register(definition, { when: async activation => {
+            const unregister = (agent.ctx.get('tools')! as { register(tool: ToolDefinition, options: { when(a: ToolActivationContext): Promise<boolean> }): () => void }).register(definition, { when: async activation => {
               // Own registrations bypass restrictions in the host view. The empty descendant
               // probe makes our shadow inherited, so even agent-local restrictions still apply.
               if (tools.get(official, entry.probe) !== definition || sourceFor(activation.agent, official) !== source) return false
@@ -190,7 +251,7 @@ export function mountReplacements(root: Context, publication: ReplacementPublica
               const replacement = tools.get(counterpart, activation.agent)
               if (!replacement) return true
               const admission = publicationAdmission(replacement)
-              return admission ? !await admission(activation) : tools.executable(counterpart, activation.agent) === undefined
+              return admission ? !await admission(activation) : executable(tools, counterpart, activation.agent) === undefined
             } })
             const probe = tools.get(official, entry.probe)
             if (probe !== undefined && probe !== definition) {

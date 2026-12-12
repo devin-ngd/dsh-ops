@@ -1,4 +1,5 @@
 /** Read-only operator diagnostics for the current scope; no execution or selection side effects. */
+import { admittedTools } from '../adapter/dsh/tools.js'
 import type { Context, Agent } from '../adapter/dsh/types.js'
 import { inspectPresentation } from '../publication/presentation.js'
 import { visibleNames } from '../publication/surface.js'
@@ -35,11 +36,9 @@ export async function diagnose(ctx: Context, agent: Agent): Promise<Diagnostic> 
     const tools = ctx.get('tools')!
     const signal = new AbortController().signal
     const modelSelection = agent.model?.current() ?? { provider: 'diagnostic', model: 'diagnostic' }
-    const toolSet = await tools.resolve({ agent, modelSelection, signal })
-    try {
-      admitted = new Map(tools.definitions(agent, toolSet).map(definition => [definition.name, definition]))
-      names = [...admitted.keys()]
-    } finally { toolSet.dispose() }
+    const allowed = await admittedTools(tools, { agent, modelSelection, signal })
+    admitted = new Map(allowed.map(definition => [definition.name, definition]))
+    names = [...admitted.keys()]
   } catch (error) { issue('ADMISSION_UNAVAILABLE', `Tool admission failed: ${String(error)}`) }
   if (selected && config?.enabled !== false) {
     for (const service of ['tools', 'systemPrompt']) if (!ctx.get(service as 'tools')) issue('HOST_SERVICE_UNAVAILABLE', `Required host service ${service} is unavailable; enable it and reload the component.`)

@@ -1,4 +1,5 @@
-/** DSH 0.2.2 definition readers. Registry diagnostics and step admission stay distinct. */
+/** Scoped tool definition readers. Registry diagnostics and step admission stay distinct. */
+import { definitions } from '../adapter/dsh/tools.js'
 import type { ResolvedToolSet, ToolDefinition, ToolRuntime } from '../adapter/dsh/types.js'
 
 const identities = new WeakMap<object, number>()
@@ -25,13 +26,13 @@ const unescape = (text: string): string => {
   return out
 }
 /** Read one public definition list without schema cloning or per-name lookups. */
-export const surfaceOf = (tools: Pick<ToolRuntime, 'definitions'>, scope?: object, toolSet?: ResolvedToolSet): string =>
-  tools.definitions(scope, toolSet).map(definition => `${flatten(definition.name)}\u0001${identityOf(definition)}`).join('\u0000')
+export const surfaceOf = (tools: ToolRuntime, scope?: object, toolSet?: ResolvedToolSet): string =>
+  definitions(tools, scope, toolSet).map(definition => `${flatten(definition.name)}\u0001${identityOf(definition)}`).join('\u0000')
 
 /** Recover names from a registration-identity key. */
 export const surfaceNames = (surface: string): string[] =>
   surface === '' ? [] : surface.split('\u0000').map(entry => unescape(entry.split('\u0001')[0]!))
 
 /** Omit toolSet only when inspecting registrations rather than a prepared model step. */
-export const visibleNames = (tools: Pick<ToolRuntime, 'definitions'>, scope?: object, toolSet?: ResolvedToolSet): string[] =>
-  tools.definitions(scope, toolSet).map(definition => definition.name)
+export const visibleNames = (tools: ToolRuntime, scope?: object, toolSet?: ResolvedToolSet): string[] =>
+  definitions(tools, scope, toolSet).map(definition => definition.name)

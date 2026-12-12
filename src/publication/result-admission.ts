@@ -1,4 +1,5 @@
 /** Public execution events prove a live run_code parent, not merely a truthy token. */
+import { stepOf, parentToken } from '../adapter/dsh/tools.js'
 import type { Context, ToolRunContext, ToolExecution } from '../adapter/dsh/types.js'
 import { inspectPresentation } from './presentation.js'
 import { rootOf } from '../adapter/dsh/root.js'
@@ -20,7 +21,7 @@ export function acquireResultAdmission(ctx: Context): { authorize(exec: ToolRunC
   // written against.
   const unwatchPrompt = ctx.on('system-prompt/change', () => { owned.bump() }, { global: true })
   const unwatch = ctx.on('tools/execute', async (exec, next) => {
-    if (exec.name !== 'run_code' || exec.parent || !exec.agent || !exec.toolSet) return next()
+    if (exec.name !== 'run_code' || exec.parent || !exec.agent || !stepOf(exec)) return next()
     owned.active.set(exec.token, exec)
     try { return await next() } finally { owned.active.delete(exec.token) }
   }, { global: true })
@@ -28,8 +29,8 @@ export function acquireResultAdmission(ctx: Context): { authorize(exec: ToolRunC
   let disposed = false
   return {
     async authorize(exec) {
-      const parent = exec.parent && owned.active.get(exec.parent)
-      if (disposed || !parent || parent.agent !== exec.agent || parent.toolSet !== exec.toolSet
+      const parent = exec.parent && owned.active.get(parentToken(exec)!)
+      if (disposed || !parent || parent.agent !== exec.agent || stepOf(parent) !== stepOf(exec)
         || parent.rootCallId !== exec.rootCallId || parent.signal.aborted || exec.signal.aborted) return undefined
       const prompt = ctx.get('systemPrompt')
       if (!prompt || !exec.agent) return undefined
@@ -37,7 +38,7 @@ export function acquireResultAdmission(ctx: Context): { authorize(exec: ToolRunC
       // Carry the same grant through later asynchronous preflight. A successful
       // probe is not a permanent authorization to touch result storage.
       const current = () => !disposed && revision === owned.revision() && owned.active.get(parent.token) === parent
-        && parent.token === exec.parent && parent.agent === exec.agent && parent.toolSet === exec.toolSet
+        && parent.token === parentToken(exec) && parent.agent === exec.agent && stepOf(parent) === stepOf(exec)
         && parent.rootCallId === exec.rootCallId && !parent.signal.aborted && !exec.signal.aborted
       let assembly: Awaited<ReturnType<typeof inspectPresentation>>
       try { assembly = await inspectPresentation(prompt, exec.agent, exec.signal) }

@@ -2,6 +2,7 @@
  * Only explicit reviewed selections are masked. Missing selected counterparts
  * block the affected scope and restore its official tools until readiness returns.
  */
+import { hasRegistry, executable, definitions, stepOf } from './adapter/dsh/tools.js'
 import type { Context, ToolGuard } from './adapter/dsh/types.js'
 import type { OfficialReplacement } from './official-tool-catalog.js'
 import { nativeProviders } from './publication/providers.js'
@@ -43,7 +44,8 @@ export function apply(root: Context, raw?: unknown): void {
     let stopped = false, mutating = false
     let lastSurface: string | undefined
     const tools = ctx.get('tools')!
-    const apiError = (['schemas', 'get', 'restrict', 'guard', 'executable'] as const).filter(api => typeof tools[api] !== 'function')
+    const apiError = (hasRegistry(tools) ? ['get', 'getAll', 'restrict', 'guard'] : ['schemas', 'get', 'restrict', 'guard', 'executable'])
+      .filter(api => typeof Reflect.get(tools, api) !== 'function')
     const fail = (message: string): void => ctx.logger?.error?.(message)
     const clear = (entry: Entry): boolean => {
       const pending = entry.lifts.splice(0)
@@ -61,16 +63,16 @@ export function apply(root: Context, raw?: unknown): void {
       const owned = new Set(typeof tools.get === 'function' ? nativeProviders(ctx, agent).map(provider => provider.definition) : [])
       return replaceTools.map(tool => {
         const counterpart = OFFICIAL_REPLACEMENTS[tool]
-        const visible = toolSet ? (typeof tools.executable === 'function' ? tools.executable(counterpart, agent, toolSet) : undefined)
+        const visible = toolSet ? (hasRegistry(tools) || typeof Reflect.get(tools, 'executable') === 'function' ? executable(tools, counterpart, agent, toolSet) : undefined)
           : typeof tools.get === 'function' ? tools.get(counterpart, agent) : undefined
         return visible !== undefined && (owned.has(visible) || ownsPublication(ctx, visible))
       })
     }
     const maskable = (agent: object): Set<string> => {
-      if (typeof tools.executable !== 'function') return new Set()
+      if (!hasRegistry(tools) && typeof Reflect.get(tools, 'executable') !== 'function') return new Set()
       const owned = new Set(nativeProviders(ctx, agent).map(provider => provider.definition))
       return new Set(replaceTools.filter(tool => {
-        const counterpart = tools.executable(OFFICIAL_REPLACEMENTS[tool], agent)
+        const counterpart = executable(tools, OFFICIAL_REPLACEMENTS[tool], agent)
         return counterpart !== undefined && owned.has(counterpart)
       }))
     }
@@ -198,7 +200,7 @@ export function apply(root: Context, raw?: unknown): void {
       // promise is that they never execute, in any presentation.
       const transport = entry?.collapsed === true && exec.name === RUN_CODE
       if (entry?.error && !transport) return entry.error
-      if (!transport && !readiness(exec.agent, exec.toolSet).every(Boolean)) return blocked('selected OPS counterparts are not admitted for the captured step')
+      if (!transport && !readiness(exec.agent, stepOf(exec)).every(Boolean)) return blocked('selected OPS counterparts are not admitted for the captured step')
       // Denying a selected official name is only consistent once this scope's
       // restriction is registered and verified; a fail-open entry keeps it callable.
       return entry?.masked === true && hideable(exec.name)
@@ -228,7 +230,7 @@ export function apply(root: Context, raw?: unknown): void {
         // Only this collapsed assembly bypasses the native readiness verdict.
         clear(entry)
       }
-      if (!collapsed && !readiness(context.scope, context.toolSet).every(Boolean)) {
+      if (!collapsed && !readiness(context.scope, stepOf(context)).every(Boolean)) {
         throw block(context.scope, 'selected OPS counterparts are not admitted for the captured step')
       }
       // Restrictions affect future admission; inspect this step's captured set.
@@ -236,7 +238,7 @@ export function apply(root: Context, raw?: unknown): void {
       // to stay visible; the leak check applies only to a verified mask.
       const masks = maskable(context.scope)
       const leaked = collapsed || entry?.masked !== true ? []
-        : tools.definitions(context.scope, context.toolSet).map(tool => tool.name).filter(name => masks.has(name))
+        : definitions(tools, context.scope, stepOf(context)).map(tool => tool.name).filter(name => masks.has(name))
       if (leaked.length) throw block(context.scope, `assembled surface still contains hidden official tools: ${leaked.join(', ')}`)
       return result
     })

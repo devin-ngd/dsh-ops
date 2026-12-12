@@ -1,4 +1,5 @@
 /** Stable, scoped PTC definitions; DSH resolves selection once per model step. */
+import { hasRegistry, invoked, offer, stepOf } from '../adapter/dsh/tools.js'
 import type { Agent, Context, Fiber, ToolActivationContext, ToolDefinition, ToolRunContext } from '../adapter/dsh/types.js'
 import { loadUserMessage } from '../adapter/dsh/host.js'
 import { resolvePtcConfig } from '../config.js'
@@ -184,7 +185,7 @@ export function mountPtc(root: Context, rawConfig: unknown, gate: PtcGate = { al
       const revision = presentationRevision
       const current = () => entries.get(entry.agent) === entry && exec.agent === entry.agent && !exec.signal.aborted
         && revision === presentationRevision && permitted(entry.agent, api) && selected(entry, api)
-        && (capability(api)?.component === 'file' || tools.executable(publicToolName(api), entry.agent, exec.toolSet) === entry.definitions.get(publicToolName(api)))
+        && (capability(api)?.component === 'file' || invoked(tools, exec, publicToolName(api)) === entry.definitions.get(publicToolName(api)))
       // P5 (#997): a refusal is one of four verdicts — usable never lands here;
       // loadable points at the loader only when one exists; permission-forbidden
       // never suggests loading; and an admission that existed and was withdrawn
@@ -194,7 +195,7 @@ export function mountPtc(root: Context, rawConfig: unknown, gate: PtcGate = { al
           return failure('POLICY_DENIED', 'This PTC scope has been withdrawn; the retained admission is revoked. No action executed.')
         }
         if (exec.agent !== entry.agent || exec.signal.aborted
-          || (capability(api)?.component !== 'file' && tools.executable(publicToolName(api), entry.agent, exec.toolSet) !== entry.definitions.get(publicToolName(api)))) {
+          || (capability(api)?.component !== 'file' && invoked(tools, exec, publicToolName(api)) !== entry.definitions.get(publicToolName(api)))) {
           return failure('POLICY_DENIED', 'This API must be admitted for the calling PTC scope; no action executed.')
         }
         if (!ptc || revision !== presentationRevision) {
@@ -251,6 +252,7 @@ export function mountPtc(root: Context, rawConfig: unknown, gate: PtcGate = { al
         revoke?.()
         file.revoke = file.lease.grant({ consumer: entry, agent: entry.agent, token: {},
           entitled,
+          enabled: program => program && permitted(entry.agent, api) && selected(entry, api),
           present: activation => activation.agent === entry.agent && permitted(entry.agent, api)
             && selected(entry, api) && activationIsPtc(prompt, activation),
           dispatch: file.dispatch,
@@ -369,9 +371,10 @@ export function mountPtc(root: Context, rawConfig: unknown, gate: PtcGate = { al
         }
         const publish = (api: ApiName | 'load_sdk', def: ToolDefinition): void => {
           entry.definitions.set(def.name, def)
-          entry.disposers.push(publicationRegistration(entry.ctx!, () => entry.ctx!.tools.register(def, { when: async activation =>
+          entry.disposers.push(publicationRegistration(entry.ctx!, () => offer(entry.ctx!, def, agent,
+            program => program && permitted(agent, api) && selected(entry, api), async activation =>
             activation.agent === agent && permitted(agent, api) && selected(entry, api)
-              && await activationIsPtc(prompt, activation) })))
+              && await activationIsPtc(prompt, activation))))
         }
         for (const api of pool) {
           const def = definition(api, execute(entry, api))
@@ -435,7 +438,7 @@ export function mountPtc(root: Context, rawConfig: unknown, gate: PtcGate = { al
       // A diagnostic assembly carries no step tool set: it reads the registration
       // surface and is never a model request, so it must not consume pending loads
       // or cancel work the way a withdrawn request would (#997).
-      if (!isPresentationProbe(context) && context.toolSet) {
+      if (!isPresentationProbe(context) && stepOf(context)) {
         const entry = entries.get(context.scope as Agent)
         if (entry && !ptc) {
           entry.pending.clear(); entry.calls.cancel('PTC presentation withdrawn')
@@ -446,8 +449,8 @@ export function mountPtc(root: Context, rawConfig: unknown, gate: PtcGate = { al
       if (!ptc) return { ...result, sections: result.sections.filter(section => section.name !== name) }
       // A text-only inspection cannot reconstruct a provider's captured SDK.
       // Preserve its presentation and identity until an admitted step supplies the set.
-      if (!context.toolSet) return result
-      const text = renderGuidance(context.scope as Agent, context.toolSet)
+      if (!stepOf(context)) return result
+      const text = renderGuidance(context.scope as Agent, stepOf(context))
       if (result.sections.every(section => section.name !== name || section.text === text)) return result
       return { ...result, sections: result.sections.map(section => section.name === name ? { ...section, text } : section) }
     })
@@ -476,7 +479,9 @@ export function mountPtc(root: Context, rawConfig: unknown, gate: PtcGate = { al
     const renderGuidance = (agent: Agent, toolSet?: import('../adapter/dsh/types.js').ResolvedToolSet): string => {
       const entry = entries.get(agent)
       if (gate.guidance === false || !entry || !owns(agent)) return ''
-      const callable = new Set(visibleNames(tools, agent, toolSet))
+      const callable = new Set(hasRegistry(tools)
+        ? [...pool, 'load_sdk' as const].filter(api => permitted(agent, api) && selected(entry, api)).map(api => publicToolName(api))
+        : visibleNames(tools, agent, toolSet))
       const active = [...entry.definitions.keys()].some(name => callable.has(name))
       if (!active) return ''
       const guidance = 'OPS APIs return typed Outcome values. Inspect status before data; preserve partial coverage and continuation. Process results locally in run_code and expose only needed summaries with the active PTC runtime output API. References do not grant authority.'

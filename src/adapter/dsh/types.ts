@@ -16,8 +16,8 @@ export type { AssembleContext, PromptAssembly, PromptPresentation, SystemPrompt 
 export type { SandboxPolicyService } from '@deepseek-ai/dsh-sandbox-policy'
 export type { SubprocessHandle, SubprocessOutputRead, SubprocessOutputReader, SubprocessRuntime } from '@deepseek-ai/dsh-subprocess'
 export type { InvocationDescriptor, RemoteResult, TypertCodec, TypertGatewayBinding } from '@deepseek-ai/dsh-typert-protocol'
-export type { JsonSchemaNode, JsonSchemaType, ObjectJsonSchema, ToolActivationContext, ToolDefinition, ToolExecution,
-  ToolExecutionResult, ToolExecutionToken, ToolGuard, ToolRunContext, ResolvedToolSet } from '@deepseek-ai/dsh-tools'
+export type { JsonSchemaNode, JsonSchemaType, ObjectJsonSchema, ToolDefinition, ToolExecution,
+  ToolExecutionResult, ToolExecutionToken, ToolGuard, ToolRunContext } from '@deepseek-ai/dsh-tools'
 export type { default as ToolRuntime } from '@deepseek-ai/dsh-tools'
 export type { ConfinedArgv, RunnerFailureRule, SandboxExecutionPolicy, SandboxMode, SandboxProvider } from '@deepseek-ai/dsh-sandbox'
 // Compile-time types come from the pinned devDependency; the running Host stopped
@@ -35,7 +35,17 @@ import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-config-editor'
 import type {} from '@deepseek-ai/dsh-typert-registry'
-import type {} from '@deepseek-ai/dsh-tool-executor-ptc'
+import type { Agent } from '@deepseek-ai/dsh-agent'
+import type { AssembleContext } from '@deepseek-ai/dsh-system-prompt'
+
+/** Compatibility inputs for the conditional callbacks on 0.2 hosts. */
+export interface ToolActivationContext {
+  readonly agent: Agent
+  readonly signal: AbortSignal
+  readonly modelSelection: NonNullable<AssembleContext['modelSelection']>
+}
+/** Identity shared by a model request and all of its executions. */
+export type ResolvedToolSet = object
 
 /** Narrow runtime shapes consumed by the profile carrier. */
 export type BootApi = Pick<typeof import('@deepseek-ai/dsh-app-boot'),

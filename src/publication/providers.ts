@@ -1,11 +1,12 @@
 /** Exact visible OPS registrations supply Native projections; no shared registry mutation. */
-import type { ToolDefinition } from '../adapter/dsh/types.js'
+import { definitions } from '../adapter/dsh/tools.js'
+import type { ToolDefinition, ToolRuntime } from '../adapter/dsh/types.js'
 import type { Context } from '../adapter/dsh/types.js'
 import { withToolChange } from './changes.js'
 import { loadScopes } from '../adapter/dsh/host.js'
 import { publicationRegistration, publicationReady, publicationError } from './reentry.js'
 import { rootOf } from '../adapter/dsh/root.js'
-interface Host { root?: object; emit?(name: 'tools/change'): unknown; get(name: 'tools'): { definitions(scope?: object): readonly ToolDefinition[] } | undefined }
+interface Host { root?: object; emit?(name: 'tools/change'): unknown; get(name: 'tools'): ToolRuntime | undefined }
 export interface NativeProvider { definition: ToolDefinition; scope: unknown; active: boolean; inheritable: boolean; priority: number }
 interface Provider extends NativeProvider { publish(visible: boolean): void; ready(): Promise<void> }
 interface State { providers: Set<Provider>; shadows: Set<NativeProvider>; ptc: Set<unknown>; revisions: WeakMap<object, number>; globalRevision: number; selections: Set<{ scope: unknown; names: ReadonlySet<string> }> }
@@ -123,7 +124,7 @@ export function trackNativeShadow(ctx: Host, scope: unknown, definition: ToolDef
 }
 /** Read the public definition list once, rather than rebuilding a view per provider. */
 function visibleOf(tools: ReturnType<Host['get']>, scope: unknown): (name: string) => ToolDefinition | undefined {
-  const visible = new Map(tools?.definitions(scope as object).map(definition => [definition.name, definition]))
+  const visible = new Map(tools && definitions(tools, scope as object).map(definition => [definition.name, definition]))
   return name => visible.get(name)
 }
 

@@ -50,7 +50,7 @@ aggregates bounded PR, claim, CI and base-head facts without adding resident too
 | --- | --- |
 | OS | Windows x64, Linux x64 or macOS 13+ (arm64 or Intel x64); OPS Bash is on by default on all of them (pinned payload on Windows, distribution Bash on POSIX) |
 | Node.js | `^22.19 \|\| >=24` (the `engines` field in `package.json`) |
-| Host | DSH `0.2.2-rc.1` or later in the 0.2.2 series |
+| Host | DSH `0.2.2-rc.1` or later in the 0.2.2 series, `0.2.3-alpha.2`, or `0.3.0-rc.1` |
 | Target application | Initialized |
 
 ### macOS (arm64 and Intel)
@@ -154,7 +154,9 @@ refused — and the manifest gate fails if one appears. See
 
 ### Host compatibility and display metadata
 
-The 0.5 series declares `>=0.2.2-rc.1 <0.2.3-0` in `engines.dsh` and the DSH peer dependency. DSH 0.2.0/0.2.1 and earlier 0.2.2 previews are unsupported; use an older OPS release with those hosts. The adapter architecture remains, but its host APIs and development dependencies target 0.2.2-rc.1 natively. Version-range tests check metadata, not runtime coverage of future releases. Discovery and PTC definitions remain stable while the host captures each step's admitted tool set; selections commit at step end and cannot expand the current request. The live working-directory service is required, with no session-header execution fallback.
+On 0.3.0-rc.1 the adapter contributes tools to the root registry per Agent and checks the ToolStep and the invoked definition. PTC exposes only bindings contributed by OPS for that Agent. The 0.2 adapter keeps conditional registration.
+
+The 0.5 series declares `>=0.2.2-rc.1 <0.2.3-0 || 0.2.3-alpha.2 || 0.3.0-rc.1` in `engines.dsh` and the DSH peer dependency. DSH 0.2.0/0.2.1 and earlier 0.2.2 previews are unsupported; use an older OPS release with those hosts. The adapter architecture remains, but its host APIs and development dependencies target 0.2.2-rc.1 natively. Version-range tests check metadata, not runtime coverage of future releases. Discovery and PTC definitions remain stable while the host captures each step's admitted tool set; selections commit at step end and cannot expand the current request. The live working-directory service is required, with no session-header execution fallback.
 
 The bundle icon comes from the root manifest. Each component exports its own
 `dsh-ops/<component>/icon` and `locale/*.json`; DSH 0.2.1 does not use a component's

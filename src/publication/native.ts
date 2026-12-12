@@ -1,4 +1,5 @@
 /** Scoped Native file publication. Callers supply policy; this controller owns lifecycle. */
+import { invoked, offer, stepOf } from '../adapter/dsh/tools.js'
 import type { Context, Fiber } from '../adapter/dsh/types.js'
 import type { Agent } from '../adapter/dsh/types.js'
 import type {} from '../adapter/dsh/types.js'
@@ -73,6 +74,7 @@ export function mountNative(root: Context, config: ResolvedConfig, publication: 
         entry.disposers.push(() => lease.dispose())
         lease.grant({ consumer: entry, agent, token: {}, entitled: true,
           dispatch: async () => undefined,
+          enabled: program => !program && cover(agent),
           present: async activation => activation.agent === agent && cover(agent) && !await activationIsPtc(prompt, activation) })
         leases.push(lease)
         entry.owned.add(publicToolName(api))
@@ -82,7 +84,7 @@ export function mountNative(root: Context, config: ResolvedConfig, publication: 
         return { ...definition, execute: async (args: unknown, exec: Parameters<typeof definition.execute>[1]) => {
           if (stopped || entries.get(agent) !== entry || !cover(agent) || exec.agent !== agent
             || !await isNativePresentation(prompt, agent, exec.signal).catch(() => false) || stopped || !cover(agent)
-            || tools.executable(definition.name, agent, exec.toolSet) !== registration(definition.name)) {
+            || invoked(tools, exec, definition.name) !== registration(definition.name)) {
             return failure('POLICY_DENIED', 'Native capability belongs to a different or inactive scope.')
           }
           return definition.execute(args, exec)
@@ -91,8 +93,8 @@ export function mountNative(root: Context, config: ResolvedConfig, publication: 
       const registration = (name: string) => definitions.find(definition => definition.name === name)
       if (definitions.length) {
         const dispose = registerNativeProviderAtScope(entry.ctx, scope, definitions, tool => {
-          const remove = publicationRegistration(entry.ctx!, () => entry.ctx!.tools.register(tool, { when: async activation => activation.agent === agent && cover(agent)
-            && !await activationIsPtc(prompt, activation) }))
+          const remove = publicationRegistration(entry.ctx!, () => offer(entry.ctx!, tool, agent, program => !program && cover(agent), async activation => activation.agent === agent && cover(agent)
+            && !await activationIsPtc(prompt, activation)))
           registrations.push(remove)
           return remove
         }, { inheritable: false, priority: 10 })
@@ -174,7 +176,7 @@ export function mountNative(root: Context, config: ResolvedConfig, publication: 
       const suffix = section
       ctx.effect(() => prompt.section({
         name: modeSectionName(suffix), order: MODE_SECTION_ORDERS[suffix] ?? 3250, interpolate: false,
-        text: context => renderGuidance(context.agent ?? context.scope as Agent, context.toolSet),
+        text: context => renderGuidance(context.agent ?? context.scope as Agent, stepOf(context)),
       }), `dsh-ops: ${mode} tooling guidance`)
     }
     ctx.effect(() => () => {

@@ -1,4 +1,5 @@
 /** Source-layer publication only; no provider or projection policy lives here. */
+import { definitions, hasRegistry, invoked, offer, stepOf } from '../adapter/dsh/tools.js'
 import type { Agent, Context, ToolDefinition, ToolRunContext, ToolActivationContext } from '../adapter/dsh/types.js'
 import type { Outcome } from '../kernel/outcome.js'
 import { loadScopes } from '../adapter/dsh/host.js'
@@ -13,6 +14,7 @@ export interface PublicationGrant {
   readonly entitled: boolean
   dispatch(args: unknown, exec: ToolRunContext): Promise<unknown>
   /** Presentation may only narrow this captured grant; it never chooses dispatch. */
+  enabled?(program: boolean): boolean
   present?(activation: ToolActivationContext): boolean | Promise<boolean>
   /** Outcome for a caller whose grants exist but none is entitled: a deferred-selection pointer, not a silent dead end (#968). */
   deferred?(): Outcome<never> | undefined
@@ -85,7 +87,7 @@ export async function acquire(ctx: Context, scope: object | undefined, name: str
   // Route before creating a child definition: host inheritance must retain all
   // restrictions between the source owner and the consuming agent.
   for (const ancestor of [...scopeChainOf(scope).slice(1), undefined]) {
-    if (ancestor === scope) continue
+    if (ancestor === scope || hasRegistry(ctx.get('tools')!)) continue
     const source = scopes.get(ancestor)?.get(name)
     if (!source) continue
     if (source.canonical !== canonical) throw new Error('Conflicting canonical publication definition')
@@ -130,7 +132,7 @@ export async function acquire(ctx: Context, scope: object | undefined, name: str
   const sourceExists = () => {
     // Scan each ancestor independently: a child restriction cannot hide its source.
     for (const ancestor of [...scopeChainOf(scope), undefined]) {
-      if (tools.definitions(ancestor).some(candidate => candidate.name === name && !owned.has(candidate))) return true
+      if (definitions(tools, ancestor).some(candidate => candidate.name === name && !owned.has(candidate))) return true
     }
     return false
   }
@@ -142,7 +144,7 @@ export async function acquire(ctx: Context, scope: object | undefined, name: str
       if (rotate || retired || grants.size === 0) withdraw()
       if (retired || grants.size === 0 || unregister) return
       const next: ToolDefinition = { ...canonical, name, execute: async (args, exec) => {
-        if (definition !== next || !exec.agent || !exec.toolSet || tools.executable(name, exec.agent, exec.toolSet) !== next) {
+        if (definition !== next || !exec.agent || !stepOf(exec) || invoked(tools, exec, name) !== next) {
           return denied('PUBLICATION_IDENTITY_MISMATCH')
         }
         const matching = eligible(exec.agent)
@@ -203,7 +205,12 @@ export async function acquire(ctx: Context, scope: object | undefined, name: str
         return decision
       }
       admissions.set(next, admission)
-      unregister = publicationRegistration(ctx, () => tools.register(next, { when: admission }))
+      const agent = scope as Agent
+      unregister = publicationRegistration(ctx, () => offer(ctx, next, agent, program => {
+        const matching = eligible(agent)
+        return matching.length > 0 && matching.every(item => item.dispatch === matching[0].dispatch)
+          && matching.some(item => item.enabled?.(program) === true)
+      }, admission))
       // Registration emits synchronously; recheck after its guarded notification.
       if (sourceExists()) { retired = true; withdraw() }
     } catch (error) {

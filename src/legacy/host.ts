@@ -1,4 +1,5 @@
 /** Retained pre-single-row component behavior; never part of the current composition root. */
+import { stepOf } from '../adapter/dsh/tools.js'
 import type { Context } from '../adapter/dsh/types.js'
 import type { Agent } from '../adapter/dsh/types.js'
 import type { ResolvedToolSet } from '../adapter/dsh/types.js'
@@ -122,7 +123,7 @@ export function applyComponent(root: Context, rawConfig: unknown, component: Com
       order: SECTION_ORDERS[TOOLING_SECTION] + (component === 'shell' ? 1 : 0),
       interpolate: false,
       text: context => renderToolingPolicy({
-        published: visibleTools(ctx, context.agent ?? context.scope as Agent, context.toolSet).filter(name => owned.includes(name)),
+        published: visibleTools(ctx, context.agent ?? context.scope as Agent, stepOf(context)).filter(name => owned.includes(name)),
         shellComponent: component === 'shell',
         extraGuidance: config.extraGuidance,
       }),

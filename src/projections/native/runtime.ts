@@ -1,3 +1,4 @@
+import { stepOf } from '../../adapter/dsh/tools.js'
 import type { Context } from '../../adapter/dsh/types.js'
 import type { ToolDefinition } from '../../adapter/dsh/types.js'
 import type { FileToolName } from '../../capabilities/registry.js'
@@ -37,8 +38,8 @@ export class NativeFileTools {
   private readonly surfaceOf = (exec: Execution): NextStepSurface => {
     const tools = this.ctx.get('tools')
     const policy = this.ctx.get('sandboxPolicy')?.resolve({ session: exec.agent?.session })
-    return { callable: new Set(tools !== undefined && exec.agent !== undefined && exec.toolSet !== undefined
-      ? visibleNames(tools, exec.agent, exec.toolSet) : []), readOnly: policy?.mode === 'read-only' }
+    return { callable: new Set(tools !== undefined && exec.agent !== undefined && stepOf(exec) !== undefined
+      ? visibleNames(tools, exec.agent, stepOf(exec)) : []), readOnly: policy?.mode === 'read-only' }
   }
   private unregisterProvider: (() => void) | undefined
   constructor({ ctx, config, report }: { ctx: Context; config: NativeRuntimeConfig; report?: Reporter }) {

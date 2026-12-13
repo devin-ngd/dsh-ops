@@ -7,6 +7,9 @@ this package adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+- On DSH 0.3, check a published tool by name in each ancestor registry when tools change, avoiding repeated full lists during session creation.
+- 在 DSH 0.3 上，工具变更时按名称逐层检查已发布的工具，减少创建会话时重复枚举整个工具列表的开销。
+
 - Ask for one-time confirmation before Bash writes to sensitive locations from a restricted
   session or performs a recognized destructive remote or publish operation in any mode.
 - 受限会话经 Bash 写入敏感路径，或任意模式执行已识别的危险远端操作或发布时，每次调用单独确认。

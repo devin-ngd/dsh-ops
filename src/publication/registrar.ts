@@ -132,7 +132,10 @@ export async function acquire(ctx: Context, scope: object | undefined, name: str
   const sourceExists = () => {
     // Scan each ancestor independently: a child restriction cannot hide its source.
     for (const ancestor of [...scopeChainOf(scope), undefined]) {
-      if (definitions(tools, ancestor).some(candidate => candidate.name === name && !owned.has(candidate))) return true
+      if (hasRegistry(tools)) {
+        const candidate = tools.get(name, ancestor)
+        if (candidate && !owned.has(candidate)) return true
+      } else if (definitions(tools, ancestor).some(candidate => candidate.name === name && !owned.has(candidate))) return true
     }
     return false
   }

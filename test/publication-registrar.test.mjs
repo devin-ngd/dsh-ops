@@ -435,4 +435,32 @@ await test('real membership change invalidates shared old steps without side eff
   } finally { steps.forEach(step => step.dispose()); await shutdown(ctx) }
 })
 
+await test('registry changes query only the publication name and honor an ancestor source', async () => {
+  const { ctx } = await bootHost({ withTools: false, withSystemPrompt: false })
+  try {
+    const agent = agentScope(ctx, 'named')
+    const reads = []
+    let source, scans = 0, registrations = 0
+    ctx.provide('tools', {
+      include() {},
+      get(key, scope) {
+        reads.push([key, scope?.id])
+        return scope === undefined ? source : undefined
+      },
+      getAll() { ++scans; return [] },
+      register() { ++registrations; return () => {} },
+    })
+    const lease = await acquire(agent.ctx, agent, name, canonical)
+    source = { ...canonical, name }
+    ctx.emit('tools/change')
+    source = undefined
+    lease.grant(grant(agent, 'suppressed'))
+    assert.equal(scans, 0)
+    assert.ok(reads.some(([key, id]) => key === name && id === 'named'))
+    assert.ok(reads.some(([key, id]) => key === name && id === undefined))
+    assert.equal(registrations, 0)
+    lease.dispose()
+  } finally { await shutdown(ctx) }
+})
+
 report('publication-registrar')

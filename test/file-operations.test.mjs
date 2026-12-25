@@ -259,9 +259,24 @@ await test('Windows failed overwrite unlinks restrictive staging through its own
   await withTempDir('file-staging-delete', async root => {
     const source = path.join(root, 'source'), probe = path.join(root, 'probe')
     fs.writeFileSync(source, 'ORIGINAL'); fs.writeFileSync(probe, 'probe')
+    // An inherited allow may precede an explicit allow under a shared Windows TEMP.
+    // Put explicit allows first on this disposable fixture only. Never reorder deny rules.
+    const fixtureAcl = `
+      function Get-FixtureAcl($path) {
+        $acl = Get-Acl -LiteralPath $path
+        if ($acl.AreAccessRulesCanonical) { return $acl }
+        $raw = [Security.AccessControl.RawSecurityDescriptor]::new($acl.Sddl)
+        $rules = $raw.DiscretionaryAcl
+        if ($rules | Where-Object { $_.AceType -ne 'AccessAllowed' }) { throw 'Unexpected noncanonical fixture ACL' }
+        $ordered = @($rules | Where-Object { !$_.IsInherited }) + @($rules | Where-Object { $_.IsInherited })
+        for ($i = 0; $i -lt $rules.Count; $i++) { $rules[$i] = $ordered[$i] }
+        $acl.SetSecurityDescriptorSddlForm($raw.GetSddlForm('Access'), 'Access')
+        return $acl
+      }
+    `
     const originalAcl = ps(`(Get-Acl -LiteralPath '${quote(root)}').Sddl`)
     try {
-      ps(`$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User; foreach($p in @('${quote(source)}','${quote(probe)}')) { $a=Get-Acl -LiteralPath $p; $a.SetAccessRuleProtection($true,$true); $a.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($sid,'Delete','Deny')); Set-Acl -LiteralPath $p -AclObject $a }; $p='${quote(root)}'; $a=Get-Acl -LiteralPath $p; $a.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($sid,'DeleteSubdirectoriesAndFiles','Deny')); Set-Acl -LiteralPath $p -AclObject $a`)
+      ps(`${fixtureAcl}$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User; foreach($p in @('${quote(source)}','${quote(probe)}')) { $a=Get-FixtureAcl $p; $a.SetAccessRuleProtection($true,$true); $a.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($sid,'Delete','Deny')); Set-Acl -LiteralPath $p -AclObject $a }; $p='${quote(root)}'; $a=Get-FixtureAcl $p; $a.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($sid,'DeleteSubdirectoriesAndFiles','Deny')); Set-Acl -LiteralPath $p -AclObject $a`)
       // This is not merely an ACE-text fixture: ordinary pathname deletion must fail
       // under the exact source/parent policy restored onto the staging inode. A hosted
       // runner running as the built-in Administrator (RID 500, SDDL alias `LA`) is not

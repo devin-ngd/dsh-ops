@@ -9,6 +9,7 @@ import { publicToolName } from '../../lib/policy.js'
 import * as Discovery from '../../lib/components/discovery/index.js'
 import { DISCOVERABLE_TOOLS } from '../../lib/discovery/config.js'
 import { assert, waitFor, withTempDir } from './harness.mjs'
+import { WORKER } from './boundary.mjs'
 import { bootHost, mountPlugin, shutdown } from './host.mjs'
 import { legacyComponent } from './legacy-component.mjs'
 import { prepareStep, executeCall } from './executor.mjs'
@@ -51,8 +52,8 @@ export async function fixture(run) {
       }))
       const agents = []
       ctx.provide('agents', { list: () => [...agents] })
-      const { fiber: fileFiber } = await mountPlugin({ ctx, config: { required: true } })
-      const discoveryFiber = await ctx.plugin(legacyComponent(Discovery), { enabled: false, required: true,
+      const { fiber: fileFiber } = await mountPlugin({ ctx, config: { required: true, binaryPath: WORKER } })
+      const discoveryFiber = await ctx.plugin(legacyComponent(Discovery), { enabled: false, required: true, binaryPath: WORKER,
         alwaysLoaded: ['inspect_local_file', 'read_files'].filter(name => DISCOVERABLE_TOOLS.includes(name)) })
       const fiber = { dispose: async () => { await discoveryFiber.dispose(); await fileFiber.dispose() } }
       const admitted = new WeakSet()
